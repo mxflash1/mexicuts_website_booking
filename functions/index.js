@@ -8,6 +8,7 @@ const { defineSecret } = require('firebase-functions/params');
 const { onRequest } = require('firebase-functions/v2/https');
 const { onDocumentCreated, onDocumentDeleted, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { isSlotInUnavailableWindow } = require('./availability');
 
 // Initialize Firebase Admin
 admin.initializeApp();
@@ -177,6 +178,7 @@ async function isConfiguredBookingSlot(db, timeSlot) {
       Tuesday: { enabled: true, startTime: '15:30', endTime: '16:30', slotDuration: 30 },
       Thursday: { enabled: true, startTime: '15:30', endTime: '16:30', slotDuration: 30 }
     },
+    lunchBreak: { enabled: false, startTime: '12:00', endTime: '13:00' },
     blockedDates: {},
     blockedTimes: {}
   };
@@ -208,15 +210,7 @@ async function isConfiguredBookingSlot(db, timeSlot) {
     return false;
   }
 
-  const blockedWindows = config.blockedTimes && Array.isArray(config.blockedTimes[datePart])
-    ? config.blockedTimes[datePart]
-    : [];
-  return !blockedWindows.some(window => {
-    const blockedStart = toMinutes(window.startTime || '00:00');
-    let blockedEnd = toMinutes(window.endTime || '00:00');
-    if (blockedEnd === 0 && window.endTime === '00:00') blockedEnd = 1440;
-    return slotMinutes >= blockedStart && slotMinutes < blockedEnd;
-  });
+  return !isSlotInUnavailableWindow(config, datePart, slotMinutes, duration);
 }
 
 // Function to backup booking data to Google Sheets

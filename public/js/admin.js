@@ -62,6 +62,15 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!availabilityManager.config) return;
 
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const toMinutes = time => {
+      const [hours, minutes] = String(time || '').split(':').map(Number);
+      return hours * 60 + minutes;
+    };
+    const toTime = minutes => {
+      const hours = Math.floor(minutes / 60) % 24;
+      const mins = minutes % 60;
+      return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+    };
     const today = new Date();
     const startOfWeek = new Date(today);
     startOfWeek.setDate(today.getDate() - today.getDay());
@@ -102,6 +111,29 @@ document.addEventListener("DOMContentLoaded", function () {
           color: '#1a4a1a', // Dark green for open hours
           title: 'Open Hours'
         });
+
+        const lunchBreak = availabilityManager.config.lunchBreak;
+        if (lunchBreak && lunchBreak.enabled && lunchBreak.startTime && lunchBreak.endTime) {
+          const openStart = toMinutes(dayConfig.startTime);
+          const openEnd = dayConfig.endTime === '00:00' ? 1440 : toMinutes(dayConfig.endTime);
+          const lunchStart = toMinutes(lunchBreak.startTime);
+          const lunchEnd = lunchBreak.endTime === '00:00' ? 1440 : toMinutes(lunchBreak.endTime);
+          const overlapStart = Math.max(openStart, lunchStart);
+          const overlapEnd = Math.min(openEnd, lunchEnd);
+
+          if (overlapEnd > overlapStart) {
+            const overlapEndIso = overlapEnd === 1440
+              ? `${dateStr}T23:59:59`
+              : `${dateStr}T${toTime(overlapEnd)}:00`;
+            events.push({
+              start: `${dateStr}T${toTime(overlapStart)}:00`,
+              end: overlapEndIso,
+              display: 'background',
+              color: '#4a1a1a',
+              title: 'Lunch break'
+            });
+          }
+        }
       }
     }
 

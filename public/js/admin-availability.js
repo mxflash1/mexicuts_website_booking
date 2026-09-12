@@ -26,6 +26,7 @@ class AdminAvailabilityManager {
           Thursday: "Thursdays: 3:30pm – 4:30pm"
         }
       },
+      lunchBreak: { enabled: false, startTime: "12:00", endTime: "13:00" },
       blockedDates: {}, // Store blocked dates as { "2025-01-15": { reason: "Holiday", blockedAt: timestamp } }
       blockedTimes: {} // Store blocked time windows as { "2025-01-15": [{ startTime: "10:00", endTime: "12:00", reason: "Lunch", blockedAt: ts }] }
     };
@@ -44,6 +45,9 @@ class AdminAvailabilityManager {
         // Ensure blockedTimes exists
         if (!this.config.blockedTimes) {
           this.config.blockedTimes = {};
+        }
+        if (!this.config.lunchBreak) {
+          this.config.lunchBreak = { enabled: false, startTime: '12:00', endTime: '13:00' };
         }
         console.log('Loaded config from Firebase:', this.config);
       } else {
@@ -79,7 +83,34 @@ class AdminAvailabilityManager {
     const timeOptions = this.generateTimeOptions();
     const durationOptions = [15, 30, 45, 60];
 
-    let formHTML = '';
+    const lunchBreak = this.config.lunchBreak || { enabled: false, startTime: '12:00', endTime: '13:00' };
+    let formHTML = `
+      <div class="day-card" data-lunch-break data-open="${Boolean(lunchBreak.enabled)}">
+        <div class="day-card__head">
+          <label class="switch">
+            <input type="checkbox" id="lunch-enabled" ${lunchBreak.enabled ? 'checked' : ''} aria-label="Repeat lunch break every open day">
+            <span class="switch__track"><span class="switch__thumb"></span></span>
+          </label>
+          <div class="day-card__name"><label for="lunch-enabled">Weekly lunch break</label></div>
+          <div class="day-card__status" data-lunch-status>${lunchBreak.enabled ? 'ACTIVE' : 'OFF'}</div>
+        </div>
+
+        <div id="lunch-times" class="day-card__body" data-hidden="${!lunchBreak.enabled}">
+          <p class="field__hint">Repeats on every open day. Booking times in this window are hidden.</p>
+          <div class="field-row field-row--2">
+            <div class="field">
+              <label class="field__label" for="lunch-start">Starts</label>
+              <input type="time" id="lunch-start" class="input" value="${lunchBreak.startTime || '12:00'}">
+            </div>
+            <div class="field">
+              <label class="field__label" for="lunch-end">Ends</label>
+              <input type="time" id="lunch-end" class="input" value="${lunchBreak.endTime || '13:00'}">
+            </div>
+          </div>
+          <div id="lunch-status" class="status-line" aria-live="polite"></div>
+        </div>
+      </div>
+    `;
 
     days.forEach(day => {
       const dayConfig = this.config.businessHours[day] || { enabled: false };
@@ -166,6 +197,11 @@ class AdminAvailabilityManager {
     return times;
   }
 
+  minutesSinceMidnight(timeStr) {
+    const [hours, minutes] = String(timeStr || '').split(':').map(Number);
+    return hours * 60 + minutes;
+  }
+
   // Format time for display
   formatTimeForDisplay(timeStr) {
     const [hours, minutes] = timeStr.split(':').map(Number);
@@ -178,6 +214,26 @@ class AdminAvailabilityManager {
   collectFormData() {
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const newConfig = JSON.parse(JSON.stringify(this.config)); // Deep clone
+
+    const lunchEnabled = document.getElementById('lunch-enabled').checked;
+    const lunchStart = document.getElementById('lunch-start').value;
+    const lunchEnd = document.getElementById('lunch-end').value;
+    const lunchStartMinutes = this.minutesSinceMidnight(lunchStart);
+    const lunchEndMinutes = this.minutesSinceMidnight(lunchEnd);
+    if (lunchEnabled && (
+      !Number.isFinite(lunchStartMinutes) ||
+      !Number.isFinite(lunchEndMinutes) ||
+      lunchEndMinutes <= lunchStartMinutes
+    )) {
+      const error = new Error('Lunch break end time must be after its start time.');
+      error.isValidationError = true;
+      throw error;
+    }
+    newConfig.lunchBreak = {
+      enabled: lunchEnabled,
+      startTime: lunchStart,
+      endTime: lunchEnd
+    };
 
     days.forEach(day => {
       const enabled = document.getElementById(`enabled-${day}`).checked;
@@ -218,6 +274,35 @@ class AdminAvailabilityManager {
   // Set up event listeners for the form
   setupEventListeners() {
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+    const lunchCheckbox = document.getElementById('lunch-enabled');
+    const lunchTimes = document.getElementById('lunch-times');
+    const lunchContainer = document.querySelector('[data-lunch-break]');
+    const lunchStatus = document.querySelector('[data-lunch-status]');
+    const validateLunchBreak = () => {
+      const message = document.getElementById('lunch-status');
+      if (!message) return true;
+      const start = this.minutesSinceMidnight(document.getElementById('lunch-start').value);
+      const end = this.minutesSinceMidnight(document.getElementById('lunch-end').value);
+      const isValid = !lunchCheckbox.checked ||
+        (Number.isFinite(start) && Number.isFinite(end) && end > start);
+      message.textContent = isValid ? '' : 'End time must be after start time.';
+      if (isValid) message.removeAttribute('data-state'); else message.setAttribute('data-state', 'error');
+      return isValid;
+    };
+
+    if (lunchCheckbox) {
+      lunchCheckbox.addEventListener('change', () => {
+        const enabled = lunchCheckbox.checked;
+        lunchTimes.setAttribute('data-hidden', String(!enabled));
+        lunchContainer.setAttribute('data-open', String(enabled));
+        lunchStatus.textContent = enabled ? 'ACTIVE' : 'OFF';
+        validateLunchBreak();
+      });
+      ['lunch-start', 'lunch-end'].forEach(id => {
+        document.getElementById(id).addEventListener('change', validateLunchBreak);
+      });
+    }
     
     days.forEach(day => {
       const checkbox = document.getElementById(`enabled-${day}`);
@@ -277,7 +362,9 @@ class AdminAvailabilityManager {
           throw new Error('Save failed');
         }
       } catch (error) {
-        statusDiv.textContent = 'Couldn’t save changes. Please try again.';
+        statusDiv.textContent = error.isValidationError
+          ? error.message
+          : 'Couldn’t save changes. Please try again.';
         statusDiv.setAttribute('data-state', 'error');
         console.error('Save error:', error);
       }
@@ -616,4 +703,9 @@ class AdminAvailabilityManager {
 }
 
 // Export for use in admin.js
-window.AdminAvailabilityManager = AdminAvailabilityManager;
+if (typeof window !== 'undefined') {
+  window.AdminAvailabilityManager = AdminAvailabilityManager;
+}
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = AdminAvailabilityManager;
+}
