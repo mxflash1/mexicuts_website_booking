@@ -6,8 +6,11 @@ const crypto = require('crypto');
 const { google } = require('googleapis');
 const { defineSecret } = require('firebase-functions/params');
 const { onRequest } = require('firebase-functions/v2/https');
-const { onDocumentCreated, onDocumentDeleted, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentDeleted, onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onTaskDispatched } = require('firebase-functions/v2/tasks');
+const { getFunctions } = require('firebase-admin/functions');
+const { createReminderService, relevantChange } = require('./reminders/service');
 const { isSlotInUnavailableWindow } = require('./availability');
 
 // Initialize Firebase Admin
@@ -148,22 +151,6 @@ function formatReadableDate(timeSlot) {
     console.error('Error formatting date:', error);
     return timeSlot; // Fallback to original format if error
   }
-}
-
-// Function to check if appointment is exactly 24 hours away (within 15 minute window)
-function isAppointmentTomorrow(appointmentDate) {
-  const now = new Date();
-  const timeDiff = appointmentDate.getTime() - now.getTime();
-  const hoursDiff = timeDiff / (1000 * 60 * 60);
-  
-  console.log(`Current time: ${now.toLocaleString('en-AU', { timeZone: 'Australia/Brisbane' })}`);
-  console.log(`Appointment time: ${appointmentDate.toLocaleString('en-AU', { timeZone: 'Australia/Brisbane' })}`);
-  console.log(`Hours difference: ${hoursDiff.toFixed(2)}`);
-  
-  // Once a reminder becomes due, keep it eligible until the appointment. This
-  // prevents a temporary scheduler failure or malformed booking from causing a
-  // later booking's reminder to be missed permanently.
-  return hoursDiff > 0 && hoursDiff <= 24.25;
 }
 
 async function isConfiguredBookingSlot(db, timeSlot) {
@@ -1135,112 +1122,32 @@ exports.rebuildBookedSlots = onRequest(
   }
 );
 
-// Scheduled function to send appointment reminders (runs every 15 minutes for precision)
-exports.sendAppointmentReminders = onSchedule(
-  {
-    schedule: 'every 1 minutes',
-    timeZone: 'Australia/Brisbane',
-    region: 'us-central1',
-    secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]
-  },
-  async (event) => {
-    try {
-      console.log('🔔 Checking for appointments that need reminders...');
-      console.log('Current time:', new Date().toISOString());
-      
-      // Get all bookings from Firestore
-      const bookingsSnapshot = await admin.firestore().collection('bookings').get();
-      
-      if (bookingsSnapshot.empty) {
-        console.log('❌ No bookings found in database');
-        return;
-      }
-      
-      console.log(`📋 Found ${bookingsSnapshot.size} booking(s) in database`);
-      
-      const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-      let remindersSent = 0;
-      
-      // Check each booking
-      for (const doc of bookingsSnapshot.docs) {
-        const booking = doc.data();
-        const bookingId = doc.id;
-        
-        console.log(`\n--- Booking ${bookingId} ---`);
-        console.log(`Name: ${booking.name || 'N/A'}`);
-        console.log(`Phone: ${booking.phone || 'N/A'}`);
-        console.log(`Time Slot: ${booking.timeSlot || 'N/A'}`);
-        console.log(`Reminder Sent: ${booking.reminderSent || false}`);
-        
-        if (!booking.timeSlot || !booking.phone || !booking.name) {
-          console.log('⚠️ Incomplete booking - skipping');
-          continue; // Skip incomplete bookings
-        }
+// One task per approved appointment; no recurring collection scan.
+function appointmentReminderService() {
+  return createReminderService({
+    db: admin.firestore(),
+    queue: getFunctions().taskQueue('locations/us-central1/functions/sendAppointmentReminder'),
+    sendSms: (to, body) => twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN, {
+      timeout: 20000, autoRetry: false
+    }).messages.create({ to, body, from: process.env.TWILIO_PHONE_NUMBER })
+  });
+}
 
-        if ((booking.status || 'approved') !== 'approved') {
-          console.log('Appointment is not approved - skipping reminder');
-          continue;
-        }
-        
-        // Parse the appointment time
-        const appointmentDate = parseAppointmentTime(booking.timeSlot);
-        if (!appointmentDate) {
-          console.log(`❌ Could not parse appointment time: ${booking.timeSlot}`);
-          continue;
-        }
-        
-        console.log(`Parsed appointment time: ${appointmentDate.toISOString()}`);
-        
-        const now = new Date();
-        const timeDiff = appointmentDate.getTime() - now.getTime();
-        const hoursDiff = timeDiff / (1000 * 60 * 60);
-        console.log(`Hours until appointment: ${hoursDiff.toFixed(2)}`);
-        console.log(`Should send reminder: ${hoursDiff > 0 && hoursDiff <= 24.25}`);
-        
-        // Send once the appointment is within 24 hours. reminderSent makes this
-        // idempotent, while the wider recovery window prevents permanent misses.
-        if (isAppointmentTomorrow(appointmentDate)) {
-          // Check if we've already sent a reminder for this booking
-          if (booking.reminderSent) {
-            console.log(`Reminder already sent for booking ${bookingId}`);
-            continue;
-          }
-          
-          try {
-            // Send reminder SMS
-            // Extract time from timeSlot (format: "2025-08-23 05:30 PM")
-            const [, timePart, ampm] = booking.timeSlot.split(' ');
-            const time = `${timePart} ${ampm}`;
-            const reminderMessage = `Reminder: Your Mexi Cuts appointment is tomorrow at ${time}. See you then! DO NOT REPLY`;
-            
-            await client.messages.create({
-              body: reminderMessage,
-              from: process.env.TWILIO_PHONE_NUMBER,
-              to: formatPhoneNumber(booking.phone)
-            });
-            
-            // Mark reminder as sent in Firestore
-            await admin.firestore().collection('bookings').doc(bookingId).update({
-              reminderSent: true,
-              reminderSentAt: admin.firestore.FieldValue.serverTimestamp()
-            });
-            
-            remindersSent++;
-            console.log(`✅ Reminder sent to ${booking.name} (${booking.phone}) for appointment ${booking.timeSlot}`);
-            
-          } catch (smsError) {
-            console.error(`❌ Failed to send reminder to ${booking.phone}:`, smsError.message);
-          }
-        }
-      }
-      
-      console.log(`🔔 Reminder check complete. Sent ${remindersSent} reminders.`);
-      
-    } catch (error) {
-      console.error('❌ Error in appointment reminder function:', error);
-    }
-  }
-);
+exports.scheduleAppointmentReminder = onDocumentWritten({
+  region: 'us-central1', document: 'bookings/{bookingId}', retry: true
+}, async event => {
+  const before = event.data?.before.data();
+  const after = event.data?.after.data();
+  if (!relevantChange(before, after)) return;
+  await appointmentReminderService().sync(event.params.bookingId, { previousSlot: before?.timeSlot });
+});
+
+exports.sendAppointmentReminder = onTaskDispatched({
+  region: 'us-central1', timeoutSeconds: 60, invoker: 'private',
+  retryConfig: { maxAttempts: 10, minBackoffSeconds: 60, maxBackoffSeconds: 3600, maxRetrySeconds: 86400 },
+  rateLimits: { maxConcurrentDispatches: 1, maxDispatchesPerSecond: 1 },
+  secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]
+}, request => appointmentReminderService().dispatch(request.data));
 
 // Function to send cancellation email notification
 async function sendCancellationEmail(bookingData, bookingId) {
