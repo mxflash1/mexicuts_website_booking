@@ -62,6 +62,16 @@ class AdminAvailabilityManager {
     }
   }
 
+  // Resolve the calendar's hours without changing the recurring weekly schedule.
+  getHoursForDate(dateStr) {
+    const overrides = this.config && this.config.dateOverrides;
+    if (overrides && Object.prototype.hasOwnProperty.call(overrides, dateStr)) {
+      return overrides[dateStr];
+    }
+    const dayName = new Date(`${dateStr}T12:00:00`).toLocaleString('en-US', { weekday: 'long' });
+    return this.config && this.config.businessHours && this.config.businessHours[dayName];
+  }
+
   // Save configuration to Firebase
   async saveConfig(config) {
     try {

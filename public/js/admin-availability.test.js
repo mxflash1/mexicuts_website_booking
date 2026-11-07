@@ -85,3 +85,21 @@ test('rejects an invalid enabled lunch range', t => {
     /Lunch break end time must be after its start time/
   );
 });
+
+test('calendar hours support dated openings and closures without changing other weeks', () => {
+  const manager = new AdminAvailabilityManager(null);
+  manager.config = structuredClone(manager.defaultConfig);
+  manager.config.dateOverrides = {
+    '2026-11-10': { enabled: true, startTime: '11:00', endTime: '17:00' },
+    '2026-11-14': { enabled: false }
+  };
+  assert.deepEqual(manager.getHoursForDate('2026-11-10'), {
+    enabled: true, startTime: '11:00', endTime: '17:00'
+  });
+  assert.equal(manager.getHoursForDate('2026-11-14').enabled, false);
+  assert.equal(manager.getHoursForDate('2026-11-17'), manager.config.businessHours.Tuesday);
+  assert.equal(manager.getHoursForDate('2026-11-21').enabled, true);
+  assert.equal(manager.config.businessHours.Tuesday.startTime, '15:30');
+  delete manager.config.dateOverrides;
+  assert.equal(manager.getHoursForDate('2026-11-10'), manager.config.businessHours.Tuesday);
+});
