@@ -178,11 +178,11 @@ function displaySkeletonLeaderboard(container) {
       ">
         <p style="color: #ccc; font-size: clamp(0.65rem, 2.5vw, 0.8rem); line-height: 1.5; font-family: 'VT323', monospace; margin: 0 0 10px 0;">
           💡 <strong>How it works:</strong> Customers are ranked by how frequently they come in for haircuts.
-          The lower the average time between visits, the higher they rank!
+          Only one visit per customer per Brisbane day counts. The lower the average time between visits, the higher they rank!
         </p>
         <div style="padding: 12px; background: rgba(206, 17, 38, 0.1); border: 1px solid #CE1126; border-radius: 6px; margin-bottom: 10px;">
           <p style="color: #CE1126; font-size: clamp(0.6rem, 2.5vw, 0.8rem); margin: 0; font-family: 'VT323', monospace;">
-            🎯 <strong>Requirements:</strong> You need at least 2 completed haircuts since Feb 14, 2026 to appear on the leaderboard
+            🎯 <strong>Requirements:</strong> You need completed haircuts on at least 2 different days since Feb 14, 2026 to appear on the leaderboard
           </p>
         </div>
         <p style="color: #999; font-size: clamp(0.6rem, 2vw, 0.75rem); line-height: 1.4; font-family: 'VT323', monospace; margin: 0;">
@@ -395,7 +395,7 @@ async function displayLeaderboard() {
               Not ranked yet
             </div>
             <div style="font-size: clamp(0.7rem, 2.5vw, 0.9rem); color: #ccc; font-family: 'VT323', monospace; line-height: 1.5;">
-              ${haircutsNeeded} more completed haircut${haircutsNeeded !== 1 ? 's' : ''} needed to unlock your ranking.
+              ${haircutsNeeded} more visit${haircutsNeeded !== 1 ? 's' : ''} on separate days needed to unlock your ranking.
             </div>
           </div>
           <div style="color: #4CAF50; font-size: clamp(0.8rem, 3vw, 1rem); font-family: 'VT323', monospace; white-space: nowrap;">
@@ -424,7 +424,7 @@ async function displayLeaderboard() {
       ">
         <p style="color: #ccc; font-size: clamp(0.65rem, 2.5vw, 0.8rem); line-height: 1.5; font-family: 'VT323', monospace; margin: 0 0 10px 0;">
           💡 <strong>How it works:</strong> Customers are ranked by how frequently they come in for haircuts.
-          The lower the average time between visits, the higher they rank!
+          Only one visit per customer per Brisbane day counts. The lower the average time between visits, the higher they rank!
         </p>
         <p style="color: #999; font-size: clamp(0.6rem, 2vw, 0.75rem); line-height: 1.4; font-family: 'VT323', monospace; margin: 0;">
           📊 Stats are calculated daily from bookings since February 14, 2026

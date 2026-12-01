@@ -6,6 +6,32 @@ const AdminAvailabilityManager = require('./admin-availability');
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+test('past blocks are collapsed, today stays upcoming, and history is newest first', () => {
+  const manager = new AdminAvailabilityManager(null);
+  const container = { innerHTML: '', querySelector: () => null };
+  manager.renderBlockedHistory(container, [
+    { date: '2026-11-01', html: 'OLD_BLOCK' },
+    { date: '2026-11-30', html: 'RECENT_BLOCK' },
+    { date: '2026-12-01', html: 'TODAY_BLOCK' },
+    { date: '2026-12-24', html: 'FUTURE_BLOCK' }
+  ], 'blocked dates', '2026-12-01');
+  const [upcoming, history] = container.innerHTML.split('<details>');
+  assert.match(upcoming, /TODAY_BLOCK[\s\S]*FUTURE_BLOCK/);
+  assert.doesNotMatch(upcoming, /OLD_BLOCK|RECENT_BLOCK/);
+  assert.match(history, /Past blocked dates \(2\)/);
+  assert.match(history, /RECENT_BLOCK[\s\S]*OLD_BLOCK/);
+  assert.doesNotMatch(history, /TODAY_BLOCK|FUTURE_BLOCK/);
+});
+
+test('past-only history has an upcoming empty state and preserves expanded state', () => {
+  const manager = new AdminAvailabilityManager(null);
+  const container = { innerHTML: '', querySelector: () => ({ open: true }) };
+  manager.renderBlockedHistory(container, [{ date: '2026-11-30', html: 'PAST' }], 'blocked time windows', '2026-12-01');
+  assert.match(container.innerHTML, /No upcoming blocks/);
+  assert.match(container.innerHTML, /<details open>/);
+  assert.match(container.innerHTML, /Past blocked time windows \(1\)/);
+});
+
 function formDocument({ enabled, startTime, endTime }) {
   const elements = {
     'lunch-enabled': { checked: enabled },

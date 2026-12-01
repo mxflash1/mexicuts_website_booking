@@ -1,4 +1,5 @@
 const functionsV1 = require('firebase-functions');
+const { uniqueVisitDates } = require('./leaderboard-visits');
 const admin = require('firebase-admin');
 const nodemailer = require('nodemailer');
 const twilio = require('twilio');
@@ -2151,7 +2152,7 @@ exports.updateUserFrequencyStats = onSchedule(
         
         // Filter and parse bookings from Feb 14, 2026 onwards
         const bookingsAfterFeb14 = [];
-        const completedBookingsAfterFeb14 = [];
+        let completedBookingsAfterFeb14 = [];
         
         bookingsSnapshot.forEach(doc => {
           const booking = doc.data();
@@ -2170,6 +2171,9 @@ exports.updateUserFrequencyStats = onSchedule(
           }
         });
         
+        // One leaderboard visit per customer per Brisbane calendar day.
+        completedBookingsAfterFeb14 = uniqueVisitDates(completedBookingsAfterFeb14);
+
         // Calculate stats
         const stats = {
           bookingsSinceFeb14: bookingsAfterFeb14.length,
@@ -2782,7 +2786,7 @@ exports.updateFrequencyStatsNow = onRequest(
         
         // Filter and parse bookings from Feb 14, 2026 onwards
         const bookingsAfterFeb14 = [];
-        const completedBookingsAfterFeb14 = [];
+        let completedBookingsAfterFeb14 = [];
         
         bookingsSnapshot.forEach(doc => {
           const booking = doc.data();
@@ -2801,6 +2805,9 @@ exports.updateFrequencyStatsNow = onRequest(
           }
         });
         
+        // One leaderboard visit per customer per Brisbane calendar day.
+        completedBookingsAfterFeb14 = uniqueVisitDates(completedBookingsAfterFeb14);
+
         // Calculate stats
         const stats = {
           bookingsSinceFeb14: bookingsAfterFeb14.length,

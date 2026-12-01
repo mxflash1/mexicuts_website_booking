@@ -407,6 +407,27 @@ class AdminAvailabilityManager {
     this.setupBlockedDatesEventListeners();
   }
 
+  // Compare ISO date keys in the shop timezone, not the device timezone.
+  getTodayDateKey() {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Australia/Brisbane', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+  }
+
+  renderBlockedHistory(listContainer, rows, label, today = this.getTodayDateKey()) {
+    const wasOpen = listContainer.querySelector?.('details')?.open;
+    const upcoming = rows.filter(row => row.date >= today);
+    const past = rows.filter(row => row.date < today).reverse();
+    listContainer.innerHTML = `
+      <h3 class="section-heading">Today and upcoming</h3>
+      ${upcoming.length ? upcoming.map(row => row.html).join('') : '<p class="text-tertiary">No upcoming blocks.</p>'}
+      ${past.length ? `<details${wasOpen ? ' open' : ''}>
+        <summary style="cursor:pointer; padding:16px 0;">Past ${label} (${past.length})</summary>
+        ${past.map(row => row.html).join('')}
+      </details>` : ''}
+    `;
+  }
+
   // Render the blocked dates list
   renderBlockedDatesList() {
     const listContainer = document.getElementById('blockedDatesList');
@@ -426,12 +447,12 @@ class AdminAvailabilityManager {
       return;
     }
 
-    let html = '';
+    const rows = [];
     dates.forEach(dateStr => {
       const dateInfo = blockedDates[dateStr];
       const formattedDate = this.formatDateForDisplay(dateStr);
 
-      html += `
+      rows.push({ date: dateStr, html: `
         <div class="list-card list-card--urgent">
           <div class="list-card__row">
             <div style="flex:1; min-width:0;">
@@ -446,10 +467,10 @@ class AdminAvailabilityManager {
             </button>
           </div>
         </div>
-      `;
+      ` });
     });
 
-    listContainer.innerHTML = html;
+    this.renderBlockedHistory(listContainer, rows, 'blocked dates');
   }
 
   // Setup event listeners for blocked dates
@@ -582,7 +603,7 @@ class AdminAvailabilityManager {
       return;
     }
 
-    let html = '';
+    const rows = [];
     dates.forEach(dateStr => {
       const windows = blockedTimes[dateStr] || [];
       if (!Array.isArray(windows) || windows.length === 0) return;
@@ -590,7 +611,7 @@ class AdminAvailabilityManager {
       windows.forEach((win, idx) => {
         const startDisplay = this.formatTimeForDisplay(win.startTime || '00:00');
         const endDisplay = this.formatTimeForDisplay(win.endTime || '00:00');
-        html += `
+        rows.push({ date: dateStr, html: `
           <div class="list-card list-card--urgent">
             <div class="list-card__row">
               <div style="flex:1; min-width:0;">
@@ -608,11 +629,11 @@ class AdminAvailabilityManager {
               </button>
             </div>
           </div>
-        `;
+        ` });
       });
     });
 
-    listContainer.innerHTML = html;
+    this.renderBlockedHistory(listContainer, rows, 'blocked time windows');
   }
 
   setupBlockedTimesEventListeners() {
