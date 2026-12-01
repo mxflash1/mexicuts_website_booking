@@ -2,6 +2,13 @@
 console.log('👥 Admin-clients.js loaded');
 
 let allClients = [];
+let clientDetailsRequest = 0;
+let clientEditRequest = 0;
+function clientLoadingModal(id, closeFunction, message) {
+  document.getElementById(id)?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div id="${id}" class="modal" style="display:block" role="dialog" aria-modal="true" aria-label="${message}"><div class="modal-content"><button type="button" class="btn btn-ghost" onclick="${closeFunction}()">Close</button><div class="loading-state" role="status"><span class="loading-state__spinner" aria-hidden="true"></span>${message}</div></div></div>`);
+}
+
 
 // Load clients from Firestore
 async function loadClients() {
@@ -22,8 +29,11 @@ async function loadClients() {
 
   try {
     console.log('📋 Loading clients from Firestore...');
+    if (AdminActions.hasPending('client:')) return;
+    const loadVersion = AdminActions.version('clients');
     const usersSnapshot = await window.db.collection('users').get();
     
+    if (loadVersion !== AdminActions.version('clients')) return;
     allClients = [];
     usersSnapshot.forEach(doc => {
       allClients.push({
@@ -101,13 +111,13 @@ function displayClients(clients) {
     const safeName = escapeAttr(client.name || 'Unknown');
 
     html += `
-      <div class="list-card">
+      <div class="list-card" data-client-id="${safeId}">
         <div class="list-card__row">
           <div style="flex:1; min-width:0;">
             <div class="list-card__title">
               ${(client.name || 'Unknown').replace(/</g,'&lt;')}
               ${isNew ? '<span class="badge badge--brand">New</span>' : ''}
-              <span class="badge ${badgeClass}">${status}</span>
+              <span class="badge ${badgeClass}" data-client-status>${status}</span>
             </div>
             <div class="list-card__meta">
               <div class="list-card__meta-row">
@@ -125,8 +135,8 @@ function displayClients(clients) {
         <div class="list-card__actions">
           <button class="btn btn-quiet btn-sm" type="button" onclick="viewClientDetails('${safeId}')">View</button>
           <button class="btn btn-ghost btn-sm" type="button" onclick="editClient('${safeId}')">Edit</button>
-          ${status !== 'approved' ? `<button class="btn btn-success btn-sm" type="button" onclick="approveClient('${safeId}')">Approve</button>` : ''}
-          ${status !== 'rejected' ? `<button class="btn btn-quiet btn-sm" type="button" onclick="rejectClient('${safeId}')">Reject</button>` : ''}
+          ${`<button ${status === 'approved' ? 'hidden style="display:none"' : ''} class="btn btn-success btn-sm" type="button" onclick="approveClient('${safeId}')">Approve</button>`}
+          ${`<button ${status === 'rejected' ? 'hidden style="display:none"' : ''} class="btn btn-quiet btn-sm" type="button" onclick="rejectClient('${safeId}')">Reject</button>`}
           <button class="btn btn-danger btn-sm" type="button" onclick="deleteClient('${safeId}', '${safeName}')">Delete</button>
         </div>
       </div>
@@ -161,12 +171,13 @@ function setupClientSearch() {
 
 // View client details
 async function viewClientDetails(clientId) {
+  const request = ++clientDetailsRequest;
+  clientLoadingModal('clientDetailsModal', 'closeClientModal', 'Loading client details…');
   try {
     // Get client data
     const clientDoc = await window.db.collection('users').doc(clientId).get();
     if (!clientDoc.exists) {
-      alert('Client not found');
-      return;
+      throw new Error('Client not found');
     }
 
     const client = clientDoc.data();
@@ -205,11 +216,15 @@ async function viewClientDetails(clientId) {
     }
 
     // Show modal with details
-    showClientModal(client, bookings);
+    if (request === clientDetailsRequest) showClientModal(client, bookings);
 
   } catch (error) {
     console.error('Error loading client details:', error);
-    alert('Error loading client details');
+    if (request === clientDetailsRequest) {
+      const panel = document.querySelector('#clientDetailsModal .modal-content');
+      panel?.querySelector('.loading-state')?.remove();
+      AdminActions.status(panel, 'Could not load client details. Close and try again.', true);
+    }
   }
 }
 
@@ -346,6 +361,7 @@ function parseBookingDate(timeSlot) {
 
 // Close client modal
 function closeClientModal() {
+  clientDetailsRequest++;
   const modal = document.getElementById('clientDetailsModal');
   if (modal) {
     modal.remove();
@@ -377,11 +393,15 @@ async function loadPendingClients() {
   const container = document.getElementById('pendingClientsList');
   if (!container || !window.db) return;
 
+  if (AdminActions.hasPending('client:')) return;
+  const loadVersion = AdminActions.version('clients');
+  if (!container.querySelector('[data-client-id]')) AdminActions.loading(container, 'Loading pending clients…');
   try {
     const snapshot = await window.db.collection('users')
       .where('accountStatus', '==', 'pending')
       .get();
 
+    if (loadVersion !== AdminActions.version('clients')) return;
     if (snapshot.empty) {
       container.innerHTML = `
         <div class="empty-state">
@@ -403,7 +423,7 @@ async function loadPendingClients() {
       const safeName = escapeAttr(client.name || 'Unknown');
 
       html += `
-        <div class="list-card list-card--warning">
+        <div class="list-card list-card--warning" data-client-id="${safeId}">
           <div class="list-card__row">
             <div style="flex:1; min-width:0;">
               <div class="list-card__title">
@@ -439,14 +459,16 @@ async function loadPendingClients() {
 
 // Edit client function
 async function editClient(clientId) {
+  const request = ++clientEditRequest;
+  clientLoadingModal('editClientModal', 'closeEditClientModal', 'Loading client editor…');
   try {
     // Get client data
     const clientDoc = await window.db.collection('users').doc(clientId).get();
     if (!clientDoc.exists) {
-      alert('Client not found');
-      return;
+      throw new Error('Client not found');
     }
 
+    if (request !== clientEditRequest) return;
     const client = clientDoc.data();
 
     // Show edit modal
@@ -509,32 +531,30 @@ async function editClient(clientId) {
         return;
       }
 
-      try {
+      return AdminActions.run('client:' + clientId, [document.getElementById('editClientForm')], 'Saving client…', async () => {
+        AdminActions.invalidate('clients');
         // Update user in Firestore
         await window.db.collection('users').doc(clientId).update({
           name: newName,
           phone: newPhone
         });
 
-        alert('✅ Client updated successfully!');
+        AdminActions.invalidate('clients');
+        AdminActions.notify('Client saved.');
         closeEditClientModal();
-        
-        // Reload clients list
-        loadClients();
-      } catch (error) {
-        console.error('Error updating client:', error);
-        alert('❌ Error updating client: ' + error.message);
-      }
+        setTimeout(() => { loadClients(); loadPendingClients(); }, 0);
+      });
     });
 
   } catch (error) {
     console.error('Error loading client for edit:', error);
-    alert('Error loading client details');
+    if (request === clientEditRequest) { const panel = document.querySelector('#editClientModal .modal-content'); panel?.querySelector('.loading-state')?.remove(); AdminActions.status(panel, 'Could not load client editor. Close and try again.', true); }
   }
 }
 
 // Close edit client modal
 function closeEditClientModal() {
+  clientEditRequest++;
   const modal = document.getElementById('editClientModal');
   if (modal) {
     modal.remove();
@@ -558,12 +578,13 @@ async function deleteClient(clientId, clientName) {
     return;
   }
 
+  return AdminActions.run('client:' + clientId, AdminActions.rows('data-client-id', clientId), 'Deleting client…', async () => {
+  AdminActions.invalidate('clients');
   try {
     const auth = firebase.auth();
     const currentUser = auth.currentUser;
     if (!currentUser) {
-      alert('❌ You must be logged in as admin to delete clients.');
-      return;
+      throw new Error('You must be logged in as admin to delete clients.');
     }
 
     const idToken = await currentUser.getIdToken(true);
@@ -581,53 +602,50 @@ async function deleteClient(clientId, clientName) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) {
       console.error('Error from deleteUserCompletely:', data);
-      alert('❌ Error deleting client: ' + (data.message || 'Unknown error'));
-      return;
+      throw new Error(data.message || 'Could not delete client. Please try again.');
     }
 
-    alert(
-      `✅ Client deleted successfully!\n\n` +
-      `• Unlinked ${data.unlinkedBookings || 0} booking(s)\n` +
-      `• User profile removed\n` +
-      `• Auth account removed\n` +
-      `• Leaderboard entry removed`
-    );
-
-    // Reload clients list
-    loadClients();
+    AdminActions.invalidate('clients');
+    allClients = allClients.filter(client => client.id !== clientId);
+    AdminActions.removeRows('data-client-id', clientId, 'pendingClientsList', 'All caught up');
+    AdminActions.notify('Client deleted.');
+    document.getElementById('totalClientsCount').textContent = allClients.length;
 
   } catch (error) {
     console.error('Error deleting client:', error);
-    alert('❌ Error deleting client: ' + error.message);
+    throw error;
   }
+  });
 }
 
-// Approve / reject client account (status only, no emails)
-async function approveClient(clientId) {
-  try {
-    await window.db.collection('users').doc(clientId).update({
-      accountStatus: 'approved'
+// Update both visible lists without a blocking alert or another collection read.
+async function setClientStatus(clientId, accountStatus) {
+  const rows = AdminActions.rows('data-client-id', clientId);
+  return AdminActions.run('client:' + clientId, rows, accountStatus === 'approved' ? 'Approving client…' : 'Rejecting client…', async () => {
+    AdminActions.invalidate('clients');
+    await window.db.collection('users').doc(clientId).update({ accountStatus });
+    AdminActions.invalidate('clients');
+    const cached = allClients.find(client => client.id === clientId);
+    if (cached) cached.accountStatus = accountStatus;
+    rows.forEach(row => {
+      if (row.closest('#pendingClientsList')) { row.remove(); return; }
+      const badge = row.querySelector('[data-client-status]');
+      if (badge) { badge.textContent = accountStatus; badge.className = 'badge ' + (accountStatus === 'approved' ? 'badge--success' : 'badge--danger'); }
+      // Keep the opposite action available to correct a mistaken decision.
+      row.querySelectorAll('button').forEach(button => {
+        const action = button.getAttribute('onclick') || '';
+        if (action.startsWith('approveClient(')) { button.hidden = accountStatus === 'approved'; button.style.display = button.hidden ? 'none' : ''; }
+        if (action.startsWith('rejectClient(')) { button.hidden = accountStatus === 'rejected'; button.style.display = button.hidden ? 'none' : ''; }
+      });
+      AdminActions.status(row, 'Client ' + accountStatus + '.');
     });
-    alert('✅ Client approved');
-    loadClients();
-  } catch (error) {
-    console.error('Error approving client:', error);
-    alert('❌ Error approving client: ' + error.message);
-  }
+    const pending = document.getElementById('pendingClientsList');
+    if (pending && !pending.querySelector('[data-client-id]')) pending.innerHTML = '<div class="empty-state"><div class="empty-state__title">All caught up</div></div>';
+    AdminActions.notify('Client ' + accountStatus + '.');
+  });
 }
-
-async function rejectClient(clientId) {
-  try {
-    await window.db.collection('users').doc(clientId).update({
-      accountStatus: 'rejected'
-    });
-    alert('✅ Client rejected');
-    loadClients();
-  } catch (error) {
-    console.error('Error rejecting client:', error);
-    alert('❌ Error rejecting client: ' + error.message);
-  }
-}
+const approveClient = clientId => setClientStatus(clientId, 'approved');
+const rejectClient = clientId => setClientStatus(clientId, 'rejected');
 
 // Export functions
 window.viewClientDetails = viewClientDetails;

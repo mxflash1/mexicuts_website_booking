@@ -55,6 +55,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
   const calendarEl = document.getElementById("calendar");
   const events = [];
+  let adminCalendar = null;
+  const bookingChanges = new Map();
+  const pendingBookingData = new Map();
   const bookingData = new Map(); // Store booking data for editing
 
   // Add availability background events
@@ -164,7 +167,8 @@ document.addEventListener("DOMContentLoaded", function () {
   // without a status field as approved so history still appears.
   window.db.collection("bookings").get().then(snapshot => {
     snapshot.forEach(doc => {
-      const data = doc.data();
+      const data = bookingChanges.has(doc.id) ? bookingChanges.get(doc.id) : doc.data();
+      if (!data) return;
 
       if (data.timeSlot) {
         const match = data.timeSlot.match(/^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}) (AM|PM)$/);
@@ -370,6 +374,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     });
 
+    adminCalendar = calendar;
     calendar.render();
 
     // Keep the calendar matched to the available viewport space
@@ -399,6 +404,9 @@ document.addEventListener("DOMContentLoaded", function () {
     const container = document.getElementById('pendingBookingsList');
     if (!container) return;
 
+    if (AdminActions.hasPending('booking:')) return;
+    const loadVersion = AdminActions.version('pendingBookings');
+    if (!container.querySelector('[data-pending-booking]')) AdminActions.loading(container, 'Loading pending bookings…');
     try {
       // Show both pending and rejected bookings in this list so a mistaken
       // reject can be corrected, and you can delete after rejecting.
@@ -406,6 +414,8 @@ document.addEventListener("DOMContentLoaded", function () {
         .where('status', 'in', ['pending', 'rejected'])
         .get();
 
+      if (loadVersion !== AdminActions.version('pendingBookings')) return;
+      pendingBookingData.clear();
       if (snapshot.empty) {
         container.innerHTML = `
           <div class="empty-state">
@@ -421,12 +431,13 @@ document.addEventListener("DOMContentLoaded", function () {
       snapshot.forEach(doc => {
         const data = doc.data();
         const id = doc.id;
+        pendingBookingData.set(id, { ...data, id });
         const status = data.status || 'pending';
         const variantClass = status === 'rejected' ? 'list-card--muted' : 'list-card--warning';
         const badgeClass = status === 'rejected' ? 'badge--danger' : 'badge--warning';
         const safeName = (data.name || 'Unknown').replace(/</g, '&lt;');
         html += `
-          <div class="list-card ${variantClass}">
+          <div class="list-card ${variantClass}" data-pending-booking="${id}">
             <div class="list-card__row">
               <div style="flex:1; min-width:0;">
                 <div class="list-card__title">
@@ -473,6 +484,8 @@ document.addEventListener("DOMContentLoaded", function () {
     const modal = document.getElementById("bookingModal");
     const form = document.getElementById("bookingForm");
     
+    if (!booking) { AdminActions.notify('Booking is still loading. Please try again.', true); return; }
+    form.querySelector('[data-action-status]')?.remove();
     // Populate form with booking data
     document.getElementById("editName").value = booking.name;
     document.getElementById("editPhone").value = booking.phone;
@@ -544,6 +557,7 @@ document.addEventListener("DOMContentLoaded", function () {
         updatedData.reminderSentAt = firebase.firestore.FieldValue.delete();
       }
 
+      return AdminActions.run('booking:' + bookingId, [form], 'Saving booking…', async () => {
       try {
         await window.db.collection("bookings").doc(bookingId).update(updatedData);
 
@@ -595,53 +609,34 @@ document.addEventListener("DOMContentLoaded", function () {
           showStatusMessage("✅ Booking updated successfully!", "success");
         }
 
-        modal.style.display = "none";
-        setTimeout(() => location.reload(), 1200);
+        booking = { ...booking, ...updatedData };
+        syncBookingView(bookingId, booking);
+        AdminActions.invalidate('pendingBookings');
+        modal.style.display = 'none';
+        setTimeout(loadPendingBookings, 0);
       } catch (error) {
         console.error("Error updating booking:", error);
-        showStatusMessage("❌ Error updating booking. Please try again.", "error");
+        throw new Error("Could not save booking. Please try again.");
       }
+      });
     };
     
     // Handle status changes without sending extra emails
     const approveBtn = document.getElementById("approveBookingBtn");
     const rejectBtn = document.getElementById("rejectBookingBtn");
 
-    if (approveBtn) {
-      approveBtn.onclick = async function () {
-        try {
-          await window.db.collection("bookings").doc(bookingId).update({
-            status: 'approved'
-          });
-          showStatusMessage("✅ Booking marked as approved", "success");
-          if (statusLabelEl) {
-            statusLabelEl.textContent = 'APPROVED';
-            statusLabelEl.style.color = '#4CAF50';
-          }
-        } catch (err) {
-          console.error("Error approving booking:", err);
-          showStatusMessage("❌ Error approving booking", "error");
-        }
-      };
-    }
-
-    if (rejectBtn) {
-      rejectBtn.onclick = async function () {
-        try {
-          await window.db.collection("bookings").doc(bookingId).update({
-            status: 'rejected'
-          });
-          showStatusMessage("✅ Booking marked as rejected", "success");
-          if (statusLabelEl) {
-            statusLabelEl.textContent = 'REJECTED';
-            statusLabelEl.style.color = '#f44336';
-          }
-        } catch (err) {
-          console.error("Error rejecting booking:", err);
-          showStatusMessage("❌ Error rejecting booking", "error");
-        }
-      };
-    }
+    const setStatus = status => AdminActions.run('booking:' + bookingId, [form], status === 'approved' ? 'Approving booking…' : 'Rejecting booking…', async () => {
+      await window.db.collection('bookings').doc(bookingId).update({ status });
+      booking.status = status;
+      syncBookingView(bookingId, booking);
+      AdminActions.invalidate('pendingBookings');
+      if (statusLabelEl) statusLabelEl.textContent = status.toUpperCase();
+      AdminActions.status(form, 'Booking ' + status + '.');
+      AdminActions.notify('Booking ' + status + '.');
+      setTimeout(loadPendingBookings, 0);
+    });
+    if (approveBtn) approveBtn.onclick = () => setStatus('approved');
+    if (rejectBtn) rejectBtn.onclick = () => setStatus('rejected');
 
     // Handle delete button
     document.getElementById("deleteBooking").onclick = function() {
@@ -713,15 +708,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Delete booking function
   async function deleteBooking(bookingId) {
-    try {
-      await window.db.collection("bookings").doc(bookingId).delete();
-      showStatusMessage("✅ Booking deleted successfully!", "success");
-      document.getElementById("bookingModal").style.display = "none";
-      setTimeout(() => location.reload(), 1000); // Refresh after showing success
-    } catch (error) {
-      console.error("Error deleting booking:", error);
-      showStatusMessage("❌ Error deleting booking. Please try again.", "error");
-    }
+    return AdminActions.run('booking:' + bookingId, [document.getElementById('bookingForm')], 'Deleting booking…', async () => {
+      await window.db.collection('bookings').doc(bookingId).delete();
+      syncBookingView(bookingId, null);
+      AdminActions.invalidate('pendingBookings');
+      AdminActions.removeRows('data-pending-booking', bookingId, 'pendingBookingsList', 'All caught up');
+      document.getElementById('bookingModal').style.display = 'none';
+      AdminActions.notify('Booking deleted.');
+    });
   }
 
   // Show status message instead of alerts
@@ -940,6 +934,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // Format timeSlot: "2026-01-17 08:00 AM"
     const timeSlot = `${date} ${time}`;
 
+    return AdminActions.run('manualBooking', [document.getElementById('manualBookingForm')], 'Creating booking…', async () => {
     // Check if this phone number belongs to an existing user
     let userId = null;
     try {
@@ -1015,46 +1010,55 @@ document.addEventListener("DOMContentLoaded", function () {
       document.getElementById("manualBookingForm").reset();
       
       // Reload calendar to show new booking
-      setTimeout(() => location.reload(), 1000);
+      syncBookingView(newBookingRef.id, { ...bookingData, id: newBookingRef.id });
     } catch (error) {
       console.error("Error creating booking:", error);
-      showStatusMessage("❌ Error creating booking. Please try again.", "error");
+      throw new Error("Could not create booking. Please try again.");
     }
+    });
   };
-  // Helpers exposed for pending bookings list
-  window.approvePendingBooking = async function (bookingId) {
-    try {
-      await window.db.collection('bookings').doc(bookingId).update({ status: 'approved' });
-      showStatusMessage('✅ Booking approved', 'success');
-      loadPendingBookings();
-      setTimeout(() => location.reload(), 800);
-    } catch (err) {
-      console.error('Error approving pending booking:', err);
-      showStatusMessage('❌ Error approving booking', 'error');
-    }
-  };
+  function syncBookingView(id, data) {
+    bookingChanges.set(id, data);
+    if (data) bookingData.set(id, data); else bookingData.delete(id);
+    if (!adminCalendar) return;
+    adminCalendar.getEventById(id)?.remove();
+    if (!data || (data.status || 'approved') !== 'approved') return;
+    const match = /^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}) (AM|PM)$/.exec(data.timeSlot || '');
+    if (!match) return;
+    const hour = Number(match[2]) % 12 + (match[4] === 'PM' ? 12 : 0);
+    const start = `${match[1]}T${String(hour).padStart(2, '0')}:${match[3]}:00`;
+    adminCalendar.addEvent({ id, title: data.name, start, end: new Date(new Date(start).getTime() + 30 * 60000), backgroundColor: '#CE1126', borderColor: '#CE1126', extendedProps: { bookingId: id, customerName: data.name, customerPhone: data.phone, appointmentTime: data.timeSlot, notes: data.notes || 'None' } });
+  }
+  window.syncAdminBooking = syncBookingView;
 
-  window.rejectPendingBooking = async function (bookingId) {
-    try {
-      await window.db.collection('bookings').doc(bookingId).update({ status: 'rejected' });
-      showStatusMessage('✅ Booking rejected', 'success');
-      loadPendingBookings();
-    } catch (err) {
-      console.error('Error rejecting pending booking:', err);
-      showStatusMessage('❌ Error rejecting booking', 'error');
-    }
-  };
+  async function actOnPendingBooking(id, status) {
+    const rows = AdminActions.rows('data-pending-booking', id);
+    return AdminActions.run('booking:' + id, rows, status === 'approved' ? 'Accepting booking…' : status === 'rejected' ? 'Rejecting booking…' : 'Deleting booking…', async () => {
+      AdminActions.invalidate('pendingBookings');
+      const ref = window.db.collection('bookings').doc(id);
+      if (status) await ref.update({ status }); else await ref.delete();
+      AdminActions.invalidate('pendingBookings');
+      const data = pendingBookingData.get(id) || bookingData.get(id);
+      if (status) syncBookingView(id, { ...data, id, status }); else syncBookingView(id, null);
+      if (status === 'rejected') {
+        if (data) data.status = status;
+        rows.forEach(row => {
+          const badge = row.querySelector('.badge');
+          if (badge) { badge.textContent = 'rejected'; badge.className = 'badge badge--danger'; }
+          row.classList.remove('list-card--warning'); row.classList.add('list-card--muted');
+          AdminActions.status(row, 'Booking rejected. You can still accept or delete it.');
+        });
+      } else {
+        pendingBookingData.delete(id);
+        AdminActions.removeRows('data-pending-booking', id, 'pendingBookingsList', 'All caught up');
+      }
+      AdminActions.notify(status === 'approved' ? 'Booking accepted.' : status === 'rejected' ? 'Booking rejected.' : 'Booking deleted.');
+    });
+  }
+  window.approvePendingBooking = id => actOnPendingBooking(id, 'approved');
+  window.rejectPendingBooking = id => actOnPendingBooking(id, 'rejected');
+  window.deletePendingBooking = id => actOnPendingBooking(id, null);
 
-  window.deletePendingBooking = async function (bookingId) {
-    try {
-      await window.db.collection('bookings').doc(bookingId).delete();
-      showStatusMessage('✅ Booking deleted', 'success');
-      loadPendingBookings();
-    } catch (err) {
-      console.error('Error deleting pending booking:', err);
-      showStatusMessage('❌ Error deleting booking', 'error');
-    }
-  };
 }
 
   if (window.isAdmin) {

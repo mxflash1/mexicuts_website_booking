@@ -1,57 +1,64 @@
 // Admin Payment Management
 console.log('💰 Admin-payments.js loaded');
 
-// Custom confirm dialog (replaces browser confirm)
+// A single dialog owns its listeners. Repeated taps cannot stack confirmations.
+let activeConfirm = null;
 function customConfirm(title, message) {
-  return new Promise((resolve) => {
+  if (activeConfirm) return Promise.resolve(false);
+  return new Promise(resolve => {
     const modal = document.getElementById('customConfirmModal');
-    const titleEl = document.getElementById('confirmTitle');
-    const messageEl = document.getElementById('confirmMessage');
-    const okBtn = document.getElementById('confirmOk');
-    const cancelBtn = document.getElementById('confirmCancel');
-    
-    titleEl.textContent = title;
-    messageEl.textContent = message;
+    const ok = document.getElementById('confirmOk');
+    const cancel = document.getElementById('confirmCancel');
+    const previousFocus = document.activeElement;
+    document.getElementById('confirmTitle').textContent = title;
+    document.getElementById('confirmMessage').textContent = message;
     modal.style.display = 'block';
-    
-    const handleOk = () => {
-      modal.style.display = 'none';
-      okBtn.removeEventListener('click', handleOk);
-      cancelBtn.removeEventListener('click', handleCancel);
-      resolve(true);
+    modal.style.zIndex = '2200';
+    const finish = accepted => {
+      modal.style.display = 'none'; ok.onclick = null; cancel.onclick = null;
+      modal.removeEventListener('keydown', onKey); activeConfirm = null;
+      previousFocus?.focus(); resolve(accepted);
     };
-    
-    const handleCancel = () => {
-      modal.style.display = 'none';
-      okBtn.removeEventListener('click', handleOk);
-      cancelBtn.removeEventListener('click', handleCancel);
-      resolve(false);
+    const onKey = event => {
+      if (event.key === 'Escape') finish(false);
+      if (event.key === 'Tab') { event.preventDefault(); (document.activeElement === cancel ? ok : cancel).focus(); }
     };
-    
-    okBtn.addEventListener('click', handleOk);
-    cancelBtn.addEventListener('click', handleCancel);
+    activeConfirm = finish;
+    ok.onclick = () => finish(true); cancel.onclick = () => finish(false);
+    modal.addEventListener('keydown', onKey); cancel.focus();
   });
 }
-
-// Custom alert dialog (replaces browser alert)
 function customAlert(title, message) {
-  return new Promise((resolve) => {
-    const modal = document.getElementById('customAlertModal');
-    const titleEl = document.getElementById('alertTitle');
-    const messageEl = document.getElementById('alertMessage');
-    const okBtn = document.getElementById('alertOk');
-    
-    titleEl.textContent = title;
-    messageEl.textContent = message;
-    modal.style.display = 'block';
-    
-    const handleOk = () => {
-      modal.style.display = 'none';
-      okBtn.removeEventListener('click', handleOk);
-      resolve();
-    };
-    
-    okBtn.addEventListener('click', handleOk);
+  AdminActions.notify(title + ': ' + message, /Error|Invalid|❌/.test(title));
+  return Promise.resolve();
+}
+const paymentCache = new Map();
+let paymentLoadSequence = 0;
+let sheetLoadSequence = 0;
+async function paymentRequest(url, body) {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const text = await response.text();
+  let data; try { data = JSON.parse(text); } catch { data = {}; }
+  if (!response.ok || data.success === false) throw new Error(data.message || text || 'The request failed. Please try again.');
+  return data;
+}
+function paymentRows(id) { return AdminActions.rows('data-payment-id', id); }
+function updatePaymentRow(id, changes) {
+  const payment = paymentCache.get(id);
+  if (!payment) return;
+  Object.assign(payment, changes);
+  paymentRows(id).forEach(row => { row.outerHTML = renderPayment(payment); });
+}
+function removePaymentRow(id) {
+  paymentCache.delete(id);
+  AdminActions.removeRows('data-payment-id', id, 'pendingPaymentsList', 'All paid up');
+  const count = document.getElementById('pendingPaymentsCount');
+  if (count) count.textContent = paymentCache.size;
+}
+function runPayment(id, label, task) {
+  return AdminActions.run('payment:' + id, paymentRows(id), label, async () => {
+    paymentLoadSequence++;
+    try { return await task(); } finally { paymentLoadSequence++; }
   });
 }
 
@@ -71,6 +78,9 @@ async function loadPendingPayments() {
     return;
   }
 
+  if (AdminActions.hasPending('payment:')) return;
+  const sequence = ++paymentLoadSequence;
+  if (!paymentCache.size) AdminActions.loading(paymentsList, 'Loading payments…');
   try {
     console.log('💰 Loading pending payments...');
 
@@ -80,6 +90,8 @@ async function loadPendingPayments() {
     // succeeded but the follow-up Firestore update failed.
     const bookingsSnapshot = await window.db.collection('bookings').get();
 
+    if (sequence !== paymentLoadSequence) return;
+    paymentCache.clear();
     let html = '';
     const pendingPayments = [];
     const now = new Date();
@@ -129,7 +141,27 @@ async function loadPendingPayments() {
 
     pendingPayments.sort((a, b) => new Date(b.timeSlot) - new Date(a.timeSlot));
 
-    pendingPayments.forEach(payment => {
+    pendingPayments.forEach(payment => paymentCache.set(payment.id, payment));
+    html = pendingPayments.map(renderPayment).join('');
+
+    paymentsList.innerHTML = html;
+
+    const countElement = document.getElementById('pendingPaymentsCount');
+    if (countElement) countElement.textContent = pendingPayments.length;
+
+  } catch (error) {
+    console.error('Error loading pending payments:', error);
+    paymentsList.innerHTML = `
+      <div class="empty-state">
+        <svg class="empty-state__icon"><use href="#i-info"/></svg>
+        <div class="empty-state__title">Couldn't load payments</div>
+        <div class="empty-state__hint">Please refresh and try again.</div>
+      </div>
+    `;
+  }
+}
+
+function renderPayment(payment) {
       const hasPaymentMethod = payment.paymentMethod && payment.paymentMethod !== 'pending';
       const displayPrice = payment.price || 20;
       const service = payment.service || 'Haircut';
@@ -138,8 +170,8 @@ async function loadPendingPayments() {
       const badgeClass = hasPaymentMethod ? 'badge--success' : 'badge--warning';
       const badgeLabel = hasPaymentMethod ? 'Method set' : 'Pending';
 
-      html += `
-        <div class="list-card ${variantClass}">
+      return `
+        <div class="list-card ${variantClass}" data-payment-id="${payment.id}">
           <div class="list-card__row">
             <div style="flex:1; min-width:0;">
               <div class="list-card__title">
@@ -159,9 +191,9 @@ async function loadPendingPayments() {
                            value="${displayPrice}"
                            min="1"
                            style="width:64px; padding:6px 8px; border-radius:6px; border:1px solid var(--border); background: var(--surface-input); color: var(--text); font-size: var(--text-sm);"
-                           onchange="updateBookingPrice('${payment.id}', this.value)"
+                           oninput="AdminActions.status(this.closest('[data-payment-id]'), 'Price changed. Save it or choose a payment action.')"
                            aria-label="Edit price for ${(payment.name || 'booking').replace(/"/g,'&quot;')}">
-                    <span class="text-tertiary" style="font-size: 11px;">editable</span>
+                    <button class="btn btn-ghost btn-sm" type="button" onclick="updateBookingPrice('${payment.id}', document.getElementById('price-${payment.id}').value)">Save price</button>
                   </span>
                 </div>
                 ${hasPaymentMethod ? `<div class="list-card__meta-row text-success" style="font-weight:600;"><svg><use href="#i-check"/></svg>Method: ${methodLabel}</div>` : ''}
@@ -199,129 +231,50 @@ async function loadPendingPayments() {
           `}
         </div>
       `;
-    });
+}
 
-    paymentsList.innerHTML = html;
-
-    const countElement = document.getElementById('pendingPaymentsCount');
-    if (countElement) countElement.textContent = pendingPayments.length;
-
-  } catch (error) {
-    console.error('Error loading pending payments:', error);
-    paymentsList.innerHTML = `
-      <div class="empty-state">
-        <svg class="empty-state__icon"><use href="#i-info"/></svg>
-        <div class="empty-state__title">Couldn't load payments</div>
-        <div class="empty-state__hint">Please refresh and try again.</div>
-      </div>
-    `;
+async function saveEditedPaymentPrice(id) {
+  const input = document.getElementById('price-' + id);
+  if (!input) return;
+  const price = Number(input.value);
+  if (!Number.isFinite(price) || price <= 0) throw new Error('Enter a price greater than $0.');
+  const cached = paymentCache.get(id);
+  if (cached && Number(cached.price || 20) !== price) {
+    await window.db.collection('bookings').doc(id).update({ price });
+    cached.price = price;
   }
 }
 
-// Step 1: Set payment method (Cash or Card)
+// Keep one request per row in flight and show feedback before awaiting the network.
 async function setPaymentMethod(bookingId, method) {
-  try {
-    console.log(`Setting payment method to ${method} for booking ${bookingId}`);
-    
-    // Update Firestore with payment method
-    await window.db.collection('bookings').doc(bookingId).update({
-      paymentMethod: method
-    });
-
-    // Call Cloud Function to update Google Sheets with method only (no payment date)
-    const response = await fetch('https://updatepaymentstatus-tktzr4t4nq-uc.a.run.app', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        bookingId: bookingId,
-        paymentMethod: method,
-        methodOnly: true  // Flag to indicate we're only setting the method
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to update payment method');
-    }
-
-    // Show success message
-    await customAlert('✅ Method Set', `Payment method set to ${method === 'cash' ? 'Cash' : 'Card'}!\n\nNow click "Mark as Paid" when payment is received.`);
-
-    // Reload payments list
-    loadPendingPayments();
-
-  } catch (error) {
-    console.error('Error setting payment method:', error);
-    await customAlert('❌ Error', 'Error setting payment method: ' + error.message);
-  }
+  return runPayment(bookingId, 'Saving payment method…', async () => {
+    await saveEditedPaymentPrice(bookingId);
+    await window.db.collection('bookings').doc(bookingId).update({ paymentMethod: method });
+    await paymentRequest('https://updatepaymentstatus-tktzr4t4nq-uc.a.run.app', { bookingId, paymentMethod: method, methodOnly: true });
+    updatePaymentRow(bookingId, { paymentMethod: method });
+    AdminActions.notify('Method saved. Mark as paid when payment is received.');
+  });
 }
-
-// Step 2: Confirm payment received (adds payment date)
 async function confirmPaymentReceived(bookingId) {
-  const confirmed = await customConfirm('💰 Confirm Payment', 'Confirm that payment has been received?');
-  if (!confirmed) {
-    return;
-  }
-
-  try {
-    // Get today's date for payment date
-    const now = new Date();
-    const paymentDate = `${now.getDate()} ${getMonthName(now.getMonth())} ${now.getFullYear()}`;
-
-    // Get the booking to retrieve payment method
-    const bookingDoc = await window.db.collection('bookings').doc(bookingId).get();
-    const booking = bookingDoc.data();
-
-    // Call Cloud Function to update payment with date
-    const response = await fetch('https://updatepaymentstatus-tktzr4t4nq-uc.a.run.app', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        bookingId: bookingId,
-        paymentMethod: booking.paymentMethod,
-        paymentDate: paymentDate,
-        methodOnly: false  // Full payment confirmation
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to confirm payment');
-    }
-
-    // Show success message
-    await customAlert('✅ Payment Confirmed', 'Payment confirmed and date added to Google Sheets!');
-
-    // Reload payments list
-    loadPendingPayments();
-
-  } catch (error) {
-    console.error('Error confirming payment:', error);
-    await customAlert('❌ Error', 'Error confirming payment: ' + error.message);
-  }
+  return runPayment(bookingId, 'Waiting for confirmation…', async () => {
+    if (!await customConfirm('Confirm payment', 'Confirm that payment has been received?')) { paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Payment not changed.')); return; }
+    paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Confirming payment…'));
+    await saveEditedPaymentPrice(bookingId);
+    const booking = paymentCache.get(bookingId);
+    if (!booking || !['cash', 'card'].includes(booking.paymentMethod)) throw new Error('Choose a payment method first.');
+    await paymentRequest('https://updatepaymentstatus-tktzr4t4nq-uc.a.run.app', { bookingId, paymentMethod: booking.paymentMethod, paymentDate: new Date().toLocaleDateString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'long', year: 'numeric' }), methodOnly: false });
+    removePaymentRow(bookingId);
+    AdminActions.notify('Payment confirmed.');
+  });
 }
-
-// Change payment method (reset to step 1)
 async function changePaymentMethod(bookingId) {
-  const confirmed = await customConfirm('🔄 Reset Method', 'Reset payment method?');
-  if (!confirmed) {
-    return;
-  }
-
-  try {
-    await window.db.collection('bookings').doc(bookingId).update({
-      paymentMethod: 'pending'
-    });
-
-    await customAlert('✅ Method Reset', 'Payment method reset. Please select a new method.');
-    loadPendingPayments();
-
-  } catch (error) {
-    console.error('Error changing payment method:', error);
-    await customAlert('❌ Error', 'Error changing payment method: ' + error.message);
-  }
+  return runPayment(bookingId, 'Waiting for confirmation…', async () => {
+    if (!await customConfirm('Reset method', 'Reset payment method?')) { paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Payment method not changed.')); return; }
+    paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Resetting payment method…'));
+    await window.db.collection('bookings').doc(bookingId).update({ paymentMethod: 'pending' });
+    updatePaymentRow(bookingId, { paymentMethod: 'pending' });
+    AdminActions.notify('Choose a new payment method.');
+  });
 }
 
 // Helper function to get month name
@@ -359,59 +312,42 @@ const DELETE_SHEET_ROW_URL = 'https://us-central1-mexicuts-booking.cloudfunction
 const DELETE_PAYMENT_BOOKING_URL = 'https://us-central1-mexicuts-booking.cloudfunctions.net/deletePaymentBooking';
 
 async function deleteSheetRowAction(rowIndex, name) {
-  const confirmed = await customConfirm(
-    '🗑️ Delete row',
-    `Delete the sheet row for "${name || 'this customer'}"? This cannot be undone.`
-  );
-  if (!confirmed) return;
-  try {
-    const res = await fetch(DELETE_SHEET_ROW_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rowIndex })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) throw new Error(data.message || 'Delete failed');
-    await customAlert('✅ Deleted', 'Sheet row removed.');
-    loadUnmatchedSheetRows();
-  } catch (err) {
-    console.error('Error deleting sheet row:', err);
-    await customAlert('❌ Error', 'Could not delete row: ' + err.message);
-  }
+  const container = document.getElementById('unmatchedSheetRowsList');
+  return AdminActions.run('sheetRows', [container], 'Waiting for confirmation…', async () => {
+    if (!await customConfirm('Delete row', `Delete the sheet row for "${name || 'this customer'}"? This cannot be undone.`)) { AdminActions.status(container, 'Row not deleted.'); return; }
+    sheetLoadSequence++;
+    AdminActions.status(container, 'Deleting sheet row…');
+    await paymentRequest(DELETE_SHEET_ROW_URL, { rowIndex });
+    AdminActions.notify('Sheet row deleted.');
+    await loadUnmatchedSheetRows();
+  });
 }
 
 async function deleteBookingPayment(bookingId, name) {
-  const confirmed = await customConfirm(
-    '🗑️ Delete booking',
-    `Delete "${name || 'this booking'}" and remove its sheet row? This cannot be undone.`
-  );
-  if (!confirmed) return;
-  try {
-    const res = await fetch(DELETE_PAYMENT_BOOKING_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bookingId })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) throw new Error(data.message || 'Delete failed');
-    await customAlert('✅ Deleted', data.removedSheetRow ? 'Booking and sheet row removed.' : 'Booking removed (no matching sheet row found).');
-    loadPendingPayments();
-    loadUnmatchedSheetRows();
-  } catch (err) {
-    console.error('Error deleting booking:', err);
-    await customAlert('❌ Error', 'Could not delete: ' + err.message);
-  }
+  if (AdminActions.isPending('sheetRows')) { AdminActions.notify('Please wait for the current sheet update to finish.'); return; }
+  return AdminActions.run('sheetRows', [document.getElementById('unmatchedSheetRowsList')], 'Updating sheet…', () => runPayment(bookingId, 'Waiting for confirmation…', async () => {
+    if (!await customConfirm('Delete booking', `Delete "${name || 'this booking'}" and remove its sheet row? This cannot be undone.`)) { paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Booking not deleted.')); return; }
+    paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Deleting booking and sheet row…'));
+    sheetLoadSequence++;
+    await paymentRequest(DELETE_PAYMENT_BOOKING_URL, { bookingId });
+    removePaymentRow(bookingId);
+    window.syncAdminBooking?.(bookingId, null);
+    AdminActions.notify('Booking deleted.');
+    await loadUnmatchedSheetRows();
+  }));
 }
 
 async function loadUnmatchedSheetRows() {
   const container = document.getElementById('unmatchedSheetRowsList');
   if (!container) return;
 
+  const sequence = ++sheetLoadSequence;
   try {
     const res = await fetch(LIST_SHEET_URL);
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load sheet rows');
 
+    if (sequence !== sheetLoadSequence) return;
     const rows = Array.isArray(data.rows) ? data.rows : [];
     if (rows.length === 0) {
       container.innerHTML = `
@@ -482,35 +418,17 @@ async function loadUnmatchedSheetRows() {
 }
 
 async function confirmSheetRowAction(rowIndex, paymentMethod) {
-  const amountInput = document.getElementById(`sheet-amount-${rowIndex}`);
-  const amount = amountInput ? parseFloat(amountInput.value) : NaN;
-  if (!Number.isFinite(amount) || amount <= 0) {
-    await customAlert('❌ Invalid Price', 'Please enter a valid price greater than $0.');
-    return;
-  }
-
-  const confirmed = await customConfirm(
-    '💰 Confirm Payment',
-    `Mark this row as paid by ${paymentMethod === 'cash' ? 'Cash' : 'Card'} for $${amount}?`
-  );
-  if (!confirmed) return;
-
-  try {
-    const now = new Date();
-    const paymentDate = `${now.getDate()} ${getMonthName(now.getMonth())} ${now.getFullYear()}`;
-    const res = await fetch(CONFIRM_SHEET_ROW_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rowIndex, paymentMethod, paymentDate, amount })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) throw new Error(data.message || 'Confirmation failed');
-    await customAlert('✅ Payment Confirmed', 'Sheet row updated.');
-    loadUnmatchedSheetRows();
-  } catch (err) {
-    console.error('Error confirming sheet row:', err);
-    await customAlert('❌ Error', 'Could not confirm: ' + err.message);
-  }
+  const container = document.getElementById('unmatchedSheetRowsList');
+  const amount = Number(document.getElementById(`sheet-amount-${rowIndex}`)?.value);
+  if (!Number.isFinite(amount) || amount <= 0) { AdminActions.notify('Enter a price greater than $0.', true); return; }
+  return AdminActions.run('sheetRows', [container], 'Waiting for confirmation…', async () => {
+    if (!await customConfirm('Confirm payment', `Mark this row as paid by ${paymentMethod} for $${amount}?`)) { AdminActions.status(container, 'Payment not changed.'); return; }
+    sheetLoadSequence++;
+    AdminActions.status(container, 'Confirming sheet payment…');
+    await paymentRequest(CONFIRM_SHEET_ROW_URL, { rowIndex, paymentMethod, amount, paymentDate: new Date().toLocaleDateString('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'long', year: 'numeric' }) });
+    AdminActions.notify('Sheet payment confirmed.');
+    await loadUnmatchedSheetRows();
+  });
 }
 
 // Test payment sheet auto-add
@@ -561,18 +479,13 @@ async function testPaymentSheetAdd() {
 
 // Update the price for a booking directly from the payments page
 async function updateBookingPrice(bookingId, newPrice) {
-  const parsed = parseFloat(newPrice);
-  if (isNaN(parsed) || parsed <= 0) {
-    await customAlert('❌ Invalid Price', 'Please enter a valid price greater than $0.');
-    return;
-  }
-  try {
-    await window.db.collection('bookings').doc(bookingId).update({ price: parsed });
-    console.log(`✅ Price updated to $${parsed} for booking ${bookingId}`);
-  } catch (error) {
-    console.error('Error updating price:', error);
-    await customAlert('❌ Error', 'Could not update price: ' + error.message);
-  }
+  const price = Number(newPrice);
+  if (!Number.isFinite(price) || price <= 0) { AdminActions.notify('Enter a price greater than $0.', true); return; }
+  return runPayment(bookingId, 'Saving price…', async () => {
+    await window.db.collection('bookings').doc(bookingId).update({ price });
+    const cached = paymentCache.get(bookingId); if (cached) cached.price = price;
+    paymentRows(bookingId).forEach(row => AdminActions.status(row, 'Price saved.'));
+  });
 }
 
 // Export functions

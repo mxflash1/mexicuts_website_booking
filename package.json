@@ -13,7 +13,8 @@
   "license": "ISC",
   "description": "",
   "devDependencies": {
-    "firebase-tools": "^14.4.0"
+    "firebase-tools": "^14.4.0",
+    "linkedom": "^0.18.15"
   },
   "dependencies": {
     "firebase-admin": "^13.4.0",
