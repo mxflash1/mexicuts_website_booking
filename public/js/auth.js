@@ -16,6 +16,7 @@ class AuthManager {
     
     // Listen for auth state changes
     this.auth.onAuthStateChanged((user) => {
+      window.dispatchEvent(new CustomEvent('mexicuts:auth-changed', { detail: user }));
       this.handleAuthStateChange(user);
     });
   }
@@ -315,6 +316,9 @@ class AuthManager {
 
   // Update UI based on login state
   updateUI(isLoggedIn) {
+    window.dispatchEvent(new CustomEvent('mexicuts:auth-ready', {
+      detail: isLoggedIn ? this.currentUser : null
+    }));
     const loginBtn = document.getElementById('loginBtn');
     const signupBtn = document.getElementById('signupBtn');
     const userAccountDropdown = document.getElementById('userAccountDropdown');

@@ -26,6 +26,7 @@
     </script>
 
     <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/wrapped.css" />
   
     <!-- Flatpickr Styles and Script -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
@@ -38,8 +39,31 @@
   </head>
   
 <body>
+  <dialog id="wrappedDialog" class="wrapped-dialog" aria-labelledby="wrappedTitle">
+    <div class="wrapped-shell">
+      <div class="wrapped-progress" data-wrapped-progress role="img" aria-label="Story 1 of 2"><span></span><span></span></div>
+      <div class="wrapped-topline">
+        <span class="wrapped-brand">MEXICUTS / 2026</span>
+        <div class="wrapped-actions">
+          <button type="button" class="wrapped-icon" data-wrapped-share aria-label="Share Wrapped" title="Share Wrapped" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M6 11H4v10h16V11h-2"/></svg></button>
+          <button type="button" class="wrapped-icon" data-wrapped-close aria-label="Close Wrapped"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        </div>
+      </div>
+      <div class="wrapped-story" aria-live="polite" aria-atomic="true">
+        <p class="wrapped-kicker" data-wrapped-kicker></p>
+        <h2 id="wrappedTitle" class="wrapped-title" data-wrapped-title></h2>
+        <p class="wrapped-copy" data-wrapped-copy></p>
+        <div class="wrapped-art" data-wrapped-art></div>
+      </div>
+      <p class="wrapped-period" data-wrapped-period></p>
+      <p class="wrapped-expiry" data-wrapped-expiry></p>
+      <p class="wrapped-share-status" data-wrapped-share-status role="status" aria-live="polite"></p>
+      <div class="wrapped-controls"><button type="button" class="wrapped-previous" data-wrapped-previous aria-label="Previous screen">←</button><button type="button" class="wrapped-next" data-wrapped-next>Let’s go →</button></div>
+    </div>
+  </dialog>
   <header>
     <img src="images/lil_logo_opened.png?v=2" id="navLogo" alt="Mexi Cuts logo" class="nav-logo" />
+    <button id="wrappedButton" class="wrapped-button" type="button" aria-haspopup="dialog" aria-controls="wrappedDialog" hidden>Wrapped</button>
     <nav>
       <ul>
         <li><a href="#about">About</a></li>
@@ -95,11 +119,6 @@
     <p style="font-size: 14px; color: #666; font-style: italic; margin-top: 15px;">
       <em>*You will receive the exact address when you book your appointment</em>
     </p>
-  </section>
-
-  <!-- Leaderboard Section -->
-  <section id="leaderboard" style="padding: 40px 15px; background: #0a0a0a;">
-    <!-- Leaderboard will be loaded here by JavaScript -->
   </section>
 
   <section id="booking">
@@ -360,11 +379,12 @@
   <!-- Availability configuration utilities -->
 <script src="js/availability-utils.js"></script>
   <!-- Authentication system -->
-  <script src="js/auth.js"></script>
+  <script src="js/wrapped-stats.js"></script>
+  <script src="js/wrapped-share.js"></script>
+  <script src="js/wrapped.js"></script>
+  <script src="js/auth.js?v=wrapped2026"></script>
   <script src="js/user-bookings.js?v=5.1"></script>
   <script src="js/auth-ui.js"></script>
-  <!-- Leaderboard system -->
-  <script src="js/leaderboard.js"></script>
   <!-- Final JS file with calendar + Firebase logic -->
   <script defer src="js/booking.js?v=5.5"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>

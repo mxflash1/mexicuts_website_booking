@@ -39,9 +39,11 @@ service cloud.firestore {
     }
 
 
-    // Public leaderboard data (no phone numbers or raw user docs)
+    // Legacy collection name retained for the admin leaderboard and scheduled writer.
+    // Only an individual's own rank is readable; the full leaderboard stays admin-only.
     match /leaderboardPublic/{entryId} {
-      allow read: if true;
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == entryId);
+      allow list: if isAdmin();
       allow write: if false;
     }
     

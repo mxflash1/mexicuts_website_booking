@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+ <defs>
+  <filter id="blur"><feGaussianBlur stdDeviation="32"/></filter>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+ </defs>
+ <path fill="#1b1b20" d="M0 0h1080v1920H0z"/>
+ <g fill="none" filter="url(#blur)">
+  <path d="M-240 300Q480-180 1260 80M-180 1820Q420 1390 1240 1780" stroke="#4b7815" stroke-width="300"/>
+  <path d="M-240 260Q480-220 1260 40M-180 1860Q420 1430 1240 1820" stroke="#7860f0" stroke-width="210"/>
+  <path d="M-240 220Q480-260 1260 0M-180 1900Q420 1470 1240 1860" stroke="#95e4ee" stroke-width="90"/>
+  <path d="M-240 200Q480-280 1260-20M-180 1920Q420 1490 1240 1880" stroke="#bfd765" stroke-width="26"/>
+  <ellipse cx="80" cy="1610" rx="40" ry="125" stroke="#a29cfa" stroke-width="58"/>
+ </g>
+ <path fill="#e8e7f1" filter="url(#grain)" opacity=".065" d="M0 0h1080v1920H0z"/>
+</svg>
