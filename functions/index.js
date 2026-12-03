@@ -1,3 +1,4 @@
+const { cleanupSheet } = require('./booking-sheet-cleanup');
 const functionsV1 = require('firebase-functions');
 const { uniqueVisitDates } = require('./leaderboard-visits');
 const admin = require('firebase-admin');
@@ -992,6 +993,30 @@ exports.sendBookingNotification = onDocumentCreated(
   }
 );
 
+// Independent retryable cleanup covers Calendar, client and API deletion routes.
+exports.cleanupDeletedBookingSheets = onDocumentDeleted({
+  region: 'us-central1', document: 'bookings/{bookingId}', retry: true,
+  maxInstances: 1, concurrency: 1,
+  secrets: [GOOGLE_SHEETS_CREDENTIALS, GOOGLE_SHEET_ID, PAYMENT_SHEET_ID]
+}, async event => {
+  if (!event.data) return;
+  const bookingId = event.params.bookingId;
+  const booking = event.data.data();
+  const credentials = JSON.parse(process.env.GOOGLE_SHEETS_CREDENTIALS);
+  const auth = new google.auth.GoogleAuth({credentials, scopes:['https://www.googleapis.com/auth/spreadsheets']});
+  const sheets = google.sheets({version:'v4', auth});
+  const snapshot = await admin.firestore().collection('bookings').get();
+  const otherBookings = snapshot.docs.filter(doc => doc.id !== bookingId).map(doc => doc.data());
+  // Errors propagate so Eventarc retries rather than silently losing cleanup.
+  await cleanupSheet({sheets, spreadsheetId:process.env.GOOGLE_SHEET_ID, bookingId, booking});
+  const cleanupRef = admin.firestore().collection('bookingSheetCleanup').doc(bookingId);
+  const state = await cleanupRef.get();
+  await cleanupSheet({sheets, spreadsheetId:process.env.PAYMENT_SHEET_ID, bookingId, booking, otherBookings, payment:true,
+    identityResolved: state.exists && state.data().identityResolved === true,
+    rememberIdentity: () => cleanupRef.set({identityResolved:true}, {merge:true})});
+  await cleanupRef.set({completed:true}, {merge:true});
+});
+
 // This function automatically triggers when a booking is deleted from the database (Gen 2)
 exports.deleteBookingNotification = onDocumentDeleted(
   {
@@ -1017,7 +1042,7 @@ exports.deleteBookingNotification = onDocumentDeleted(
       }
 
       // Delete from Google Sheets
-      await deleteFromGoogleSheets(bookingId);
+      // Shared retryable trigger owns sheet cleanup.
 
       // Send email notification about the cancellation
       if (bookingData) {
@@ -1397,13 +1422,14 @@ async function addHaircutToPaymentSheet(bookingData, bookingId) {
       '',                        // When Paid (empty until confirmed)
       bookingData.name || '',    // Who
       amount,                    // Amount (numeric so Sheets can sum it; falls back to 20)
-      ''                         // Cash/Card (empty until confirmed)
+      '',                        // Cash/Card (empty until confirmed)
+      bookingId                  // Stable identity for deletion and reconciliation
     ];
 
     // Append to sheet
     await sheets.spreadsheets.values.append({
       spreadsheetId: sheetId,
-      range: 'A:E', // Columns A to E
+      range: 'A:F', // Includes booking ID in column F
       valueInputOption: 'RAW',
       insertDataOption: 'INSERT_ROWS',
       resource: {
@@ -1970,54 +1996,7 @@ exports.deletePaymentBooking = onRequest(
       let removedSheetRow = false;
       if (bookingDoc.exists) {
         const booking = bookingDoc.data();
-        if (booking && booking.timeSlot) {
-          try {
-            const credentials = JSON.parse(process.env.GOOGLE_SHEETS_CREDENTIALS);
-            const sheetId = process.env.PAYMENT_SHEET_ID;
-            const auth = new google.auth.GoogleAuth({
-              credentials,
-              scopes: ['https://www.googleapis.com/auth/spreadsheets']
-            });
-            const sheets = google.sheets({ version: 'v4', auth });
-
-            const [datePart] = booking.timeSlot.split(' ');
-            const [year, month, day] = datePart.split('-');
-            const appointmentDate = `${parseInt(day)} ${getMonthName(parseInt(month))} ${year}`;
-
-            const response = await sheets.spreadsheets.values.get({
-              spreadsheetId: sheetId,
-              range: 'A:E'
-            });
-            const rows = response.data.values || [];
-
-            // Walk bottom-up so the most recent matching row goes first.
-            for (let i = rows.length - 1; i >= 0; i--) {
-              if ((rows[i][0] || '').trim() === appointmentDate &&
-                  (rows[i][2] || '').trim() === (booking.name || '').trim()) {
-                await sheets.spreadsheets.batchUpdate({
-                  spreadsheetId: sheetId,
-                  resource: {
-                    requests: [{
-                      deleteDimension: {
-                        range: {
-                          sheetId: 0,
-                          dimension: 'ROWS',
-                          startIndex: i,
-                          endIndex: i + 1
-                        }
-                      }
-                    }]
-                  }
-                });
-                removedSheetRow = true;
-                break;
-              }
-            }
-          } catch (sheetErr) {
-            console.error('Sheet delete failed (continuing with Firestore delete):', sheetErr);
-          }
-        }
-
+        // Shared deletion trigger owns retryable sheet cleanup.
         // Also delete the public bookedSlots mirror so the time slot opens up.
         try {
           const slotId = slotDocIdFromTimeSlot(booking.timeSlot);
@@ -2029,7 +2008,7 @@ exports.deletePaymentBooking = onRequest(
         await bookingRef.delete();
       }
 
-      res.json({ success: true, removedSheetRow, bookingDeleted: bookingDoc.exists });
+      res.json({ success: true, removedSheetRow, bookingDeleted: bookingDoc.exists, sheetCleanupPending: bookingDoc.exists });
     } catch (err) {
       console.error('❌ deletePaymentBooking error:', err);
       res.status(500).json({ success: false, message: err.message });
