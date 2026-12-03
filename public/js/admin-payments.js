@@ -84,10 +84,7 @@ async function loadPendingPayments() {
   try {
     console.log('💰 Loading pending payments...');
 
-    // Show every approved booking from the past ~30 days that hasn't been
-    // fully settled. This catches orphans whose Firestore record never got
-    // `addedToPaymentSheet: true` — e.g. when the cron's sheet write
-    // succeeded but the follow-up Firestore update failed.
+    // Outstanding payments remain visible regardless of age.
     const bookingsSnapshot = await window.db.collection('bookings').get();
 
     if (sequence !== paymentLoadSequence) return;
@@ -95,19 +92,15 @@ async function loadPendingPayments() {
     let html = '';
     const pendingPayments = [];
     const now = new Date();
-    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-    const thirtyDaysAgo = new Date(now.getTime() - THIRTY_DAYS_MS);
 
     const parseTimeSlot = (ts) => {
       if (!ts || typeof ts !== 'string') return null;
       const m = ts.match(/^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}) (AM|PM)$/);
       if (!m) return null;
       let hour = parseInt(m[2], 10);
-      const minute = parseInt(m[3], 10);
       if (m[4] === 'PM' && hour !== 12) hour += 12;
       if (m[4] === 'AM' && hour === 12) hour = 0;
-      const [y, mo, d] = m[1].split('-').map(Number);
-      return new Date(y, mo - 1, d, hour, minute);
+      return new Date(`${m[1]}T${String(hour).padStart(2, '0')}:${m[3]}:00+10:00`);
     };
 
     bookingsSnapshot.forEach(doc => {
@@ -116,7 +109,7 @@ async function loadPendingPayments() {
       if (status !== 'approved') return;
       const apptDate = parseTimeSlot(data.timeSlot);
       if (!apptDate) return;
-      if (apptDate < thirtyDaysAgo || apptDate > now) return; // past 30 days, already-happened only
+      if (apptDate > now) return; // Brisbane appointments that have already happened
 
       const fullySettled =
         data.paymentStatus === 'paid' &&
@@ -139,7 +132,7 @@ async function loadPendingPayments() {
       return;
     }
 
-    pendingPayments.sort((a, b) => new Date(b.timeSlot) - new Date(a.timeSlot));
+    pendingPayments.sort((a, b) => parseTimeSlot(b.timeSlot) - parseTimeSlot(a.timeSlot));
 
     pendingPayments.forEach(payment => paymentCache.set(payment.id, payment));
     html = pendingPayments.map(renderPayment).join('');
@@ -337,6 +330,36 @@ async function deleteBookingPayment(bookingId, name) {
   }));
 }
 
+// Legacy payment rows have no booking ID: only a unique name/day pair can match.
+function reconcilePaymentRows(rows, bookings) {
+  const months = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+  const nameKey = value => String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const dayKey = value => {
+    const text = String(value || '').trim();
+    const iso = text.match(/^(\d{4}-\d{2}-\d{2})(?: |$)/);
+    if (iso) return iso[1];
+    const parts = text.toLowerCase().match(/^(\d{1,2}) ([a-z]+) (\d{4})$/);
+    if (!parts || !months.includes(parts[2])) return null;
+    const date = `${parts[3]}-${String(months.indexOf(parts[2]) + 1).padStart(2,'0')}-${parts[1].padStart(2,'0')}`;
+    const parsed = new Date(date + 'T00:00:00Z');
+    return !isNaN(parsed) && parsed.toISOString().slice(0,10) === date ? date : null;
+  };
+  const key = (name, date) => nameKey(name) && dayKey(date) ? `${nameKey(name)}|${dayKey(date)}` : null;
+  return rows.map(row => {
+    const identity = key(row.who, row.whenCut);
+    if (!identity) return {...row, matchStatus:'review', reason:'Date or customer name could not be matched.'};
+    const matches = bookings.filter(b => key(b.name, b.timeSlot) === identity);
+    if (!matches.length) return {...row, matchStatus:'missing'};
+    const duplicates = rows.filter(r => key(r.who, r.whenCut) === identity);
+    if (matches.length !== 1 || duplicates.length !== 1) return {...row, matchStatus:'review', reason:'Multiple rows or bookings share this customer and date. Check before recording payment.'};
+    const booking = matches[0];
+    if (booking.paymentStatus === 'paid' || (booking.status || 'approved') !== 'approved') return {...row, matchStatus:'review', reason:'A booking exists, but its payment or booking status differs from the sheet.'};
+    const amount = Number(String(row.amount).replace(/[$,\s]/g,''));
+    if (!Number.isFinite(amount) || amount !== Number(booking.price ?? 20)) return {...row, matchStatus:'review', reason:'A booking exists, but the amounts differ. Check before recording payment.'};
+    return {...row, matchStatus:'matched'};
+  });
+}
+
 async function loadUnmatchedSheetRows() {
   const container = document.getElementById('unmatchedSheetRowsList');
   if (!container) return;
@@ -348,13 +371,19 @@ async function loadUnmatchedSheetRows() {
     if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load sheet rows');
 
     if (sequence !== sheetLoadSequence) return;
-    const rows = Array.isArray(data.rows) ? data.rows : [];
+    // Fail closed if booking lookup fails; never label unverified rows as missing.
+    const snapshot = await window.db.collection('bookings').get();
+    if (sequence !== sheetLoadSequence) return;
+    const bookings = [];
+    snapshot.forEach(doc => bookings.push({id: doc.id, ...doc.data()}));
+    const rows = reconcilePaymentRows(Array.isArray(data.rows) ? data.rows : [], bookings)
+      .filter(row => row.matchStatus !== 'matched');
     if (rows.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <svg class="empty-state__icon"><use href="#i-check"/></svg>
-          <div class="empty-state__title">All sheet rows settled</div>
-          <div class="empty-state__hint">Every row in the payment sheet has a When Paid date.</div>
+          <div class="empty-state__title">No unmatched sheet rows</div>
+          <div class="empty-state__hint">Unpaid sheet rows match existing bookings.</div>
         </div>
       `;
       return;
@@ -362,7 +391,12 @@ async function loadUnmatchedSheetRows() {
 
     let html = '';
     rows.forEach(row => {
-      const safeName = (row.who || 'Unknown').replace(/</g, '&lt;');
+      const safeName = (row.who || 'Unknown').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+      const safeDate = String(row.whenCut || 'Unknown date').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      if (row.matchStatus === 'review') {
+        html += `<div class="list-card"><div class="list-card__title">${safeName} <span class="badge badge--warning">Needs review</span></div><div class="list-card__meta">${safeDate}</div><p>${row.reason}</p></div>`;
+        return;
+      }
       const amountNumber = parseFloat(String(row.amount || '20').replace(/[^0-9.]/g, '')) || 20;
       html += `
         <div class="list-card list-card--urgent" data-row-index="${row.rowIndex}">
@@ -370,7 +404,7 @@ async function loadUnmatchedSheetRows() {
             <div style="flex:1; min-width:0;">
               <div class="list-card__title">
                 ${safeName}
-                <span class="badge badge--warning">Sheet only</span>
+                <span class="badge badge--warning">No matching booking</span>
               </div>
               <div class="list-card__meta">
                 <div class="list-card__meta-row"><svg><use href="#i-calendar"/></svg>${row.whenCut || '—'}</div>

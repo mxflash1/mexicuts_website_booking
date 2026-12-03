@@ -79,3 +79,38 @@ test('client detail loading appears synchronously and closing prevents a late re
  const h=setup(['admin-clients.js']);h.records.users.set('c1',{name:'Test'});const action=h.run("viewClientDetails('c1')");
  assert.match(h.document.getElementById('clientDetailsModal').textContent,/Loading client details/);h.run('closeClientModal()');await action;assert.equal(h.document.getElementById('clientDetailsModal'),null);
 });
+
+test('sheet reconciliation distinguishes matches, missing records, duplicates and conflicts',()=>{
+ const h=setup(['admin-payments.js']);
+ h.context.rows=[{who:' Test  Client ',whenCut:'1 December 2026',amount:'$20'}];
+ h.context.bookings=[{name:'test client',timeSlot:'2026-12-01 12:00 PM',price:20,status:'approved'}];
+ assert.equal(h.run('reconcilePaymentRows(rows,bookings)[0].matchStatus'),'matched');
+ assert.equal(h.run('reconcilePaymentRows(rows,[])[0].matchStatus'),'missing');
+ assert.equal(h.run('reconcilePaymentRows([...rows,...rows],bookings)[0].matchStatus'),'review');
+ assert.equal(h.run('reconcilePaymentRows(rows,[...bookings,...bookings])[0].matchStatus'),'review');
+ assert.equal(h.run("reconcilePaymentRows(rows,[{...bookings[0],paymentStatus:'paid'}])[0].matchStatus"),'review');
+ assert.equal(h.run("reconcilePaymentRows(rows,[{...bookings[0],price:25}])[0].matchStatus"),'review');
+ assert.equal(h.run("reconcilePaymentRows([{...rows[0],whenCut:'invalid'}],bookings)[0].matchStatus"),'review');
+});
+test('outstanding bookings older than 30 days remain visible; future and settled bookings do not',async()=>{
+ const h=setup(['admin-payments.js']);
+ h.records.bookings.set('old',{...booking(),timeSlot:'2020-01-01 12:00 PM'});
+ h.records.bookings.set('future',{...booking(),timeSlot:'2099-01-01 12:00 PM'});
+ h.records.bookings.set('paid',{...booking(),paymentStatus:'paid',paymentMethod:'cash'});
+ await h.run('loadPendingPayments()');
+ assert.equal(h.document.querySelectorAll('[data-payment-id]').length,1);
+ assert.equal(h.document.querySelector('[data-payment-id]').dataset.paymentId,'old');
+});
+test('sheet UI hides verified matches, labels conflicts, and fails closed on database errors',async()=>{
+ const h=setup(['admin-payments.js']);
+ h.records.bookings.set('b1',{name:'Test client',timeSlot:'2026-12-01 12:00 PM',price:20,status:'approved'});
+ h.context.fetch=async()=>({ok:true,json:async()=>({success:true,rows:[{who:'Test client',whenCut:'1 December 2026',amount:'$20'},{who:'Missing client',whenCut:'2 December 2026',amount:'$20'}]})});
+ await h.run('loadUnmatchedSheetRows()');
+ const el=h.document.getElementById('unmatchedSheetRowsList');
+ assert.doesNotMatch(el.textContent,/Test client/);assert.match(el.textContent,/Missing client/);assert.match(el.textContent,/No matching booking/);
+ h.records.bookings.get('b1').paymentStatus='paid';await h.run('loadUnmatchedSheetRows()');
+ assert.match(el.textContent,/Needs review/);
+ assert.equal(el.querySelector('.list-card').querySelector('button'),null);
+ h.context.db={collection(){throw Error('Offline');}};await h.run('loadUnmatchedSheetRows()');
+ assert.match(el.textContent,/Couldn't load sheet rows/);assert.equal(el.querySelector('button'),null);
+});

@@ -341,9 +341,9 @@
           <div>
             <div class="card__title">
               <svg class="icon-leading"><use href="#i-list"/></svg>
-              Unmatched sheet rows
+              Sheet reconciliation
             </div>
-            <div class="card__subtitle">Sheet rows whose booking record is missing in Firestore. Confirm here and the sheet updates directly.</div>
+            <div class="card__subtitle">Unpaid sheet rows without a matching booking, plus entries that need review. Matching uses customer name and appointment date.</div>
           </div>
         </div>
         <div id="unmatchedSheetRowsList">
@@ -632,7 +632,7 @@
   <script src="js/admin-availability.js"></script>
   <script src="js/admin-actions.js"></script>
   <script src="js/admin.js"></script>
-  <script src="js/admin-payments.js"></script>
+  <script src="js/admin-payments.js?v=20261203-reconcile"></script>
   <script src="js/admin-clients.js"></script>
 
   <script>
