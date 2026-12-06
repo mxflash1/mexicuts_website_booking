@@ -48,14 +48,22 @@ class AvailabilityManager {
     };
   }
 
+  // Date-specific hours take precedence without changing the weekly schedule.
+  getHoursForDate(dateStr) {
+    const overrides = this.config && this.config.dateOverrides;
+    if (overrides && Object.prototype.hasOwnProperty.call(overrides, dateStr)) return overrides[dateStr];
+    const dayName = new Date(`${dateStr}T12:00:00`).toLocaleString('en-US', { weekday: 'long' });
+    return this.config && this.config.businessHours && this.config.businessHours[dayName];
+  }
+
   // Generate time slots for a specific day
-  generateTimeSlots(dayName) {
+  generateTimeSlots(dayName, dateStr = null) {
     if (!this.config) {
       console.error('Config not loaded');
       return [];
     }
 
-    const dayConfig = this.config.businessHours[dayName];
+    const dayConfig = dateStr ? this.getHoursForDate(dateStr) : this.config.businessHours[dayName];
     if (!dayConfig || !dayConfig.enabled) {
       return [];
     }
@@ -63,7 +71,7 @@ class AvailabilityManager {
     const slots = [];
     const startTime = this.parseTime(dayConfig.startTime);
     let endTime = this.parseTime(dayConfig.endTime);
-    const duration = dayConfig.slotDuration || 30;
+    const duration = Number(dayConfig.slotDuration) || 30;
 
     // Handle midnight (00:00) as end time - treat it as 24:00 (1440 minutes)
     if (endTime === 0 && dayConfig.endTime === '00:00') {
@@ -71,7 +79,7 @@ class AvailabilityManager {
     }
 
     let currentTime = startTime;
-    while (currentTime < endTime) {
+    while (currentTime < endTime && (!dateStr || !this.config.dateOverrides?.[dateStr] || currentTime + duration <= endTime)) {
       const timeString = this.formatTime(currentTime, this.config.settings.timeFormat);
       slots.push(timeString);
       currentTime += duration;
@@ -153,7 +161,7 @@ class AvailabilityManager {
     // Check if the day of week is enabled
     const date = new Date(dateStr);
     const dayName = date.toLocaleString('en-US', { weekday: 'long' });
-    const dayConfig = this.config.businessHours[dayName];
+    const dayConfig = dateStr ? this.getHoursForDate(dateStr) : this.config.businessHours[dayName];
 
     return dayConfig && dayConfig.enabled;
   }
@@ -204,7 +212,7 @@ class AvailabilityManager {
     if (slotMin == null) return false;
     const date = new Date(`${dateStr}T12:00:00`);
     const dayName = date.toLocaleString('en-US', { weekday: 'long' });
-    const dayConfig = this.config.businessHours && this.config.businessHours[dayName];
+    const dayConfig = this.getHoursForDate(dateStr);
     const slotEnd = slotMin + (Number(dayConfig && dayConfig.slotDuration) || 30);
     return windows.some(w => {
       const start = this.parseTime(w.startTime || '00:00');

@@ -27,6 +27,7 @@
 
     <link rel="stylesheet" href="css/style.css" />
     <link rel="stylesheet" href="css/wrapped.css" />
+    <link rel="stylesheet" href="css/opening-hours.css?v=inline-final20261207" />
   
     <!-- Flatpickr Styles and Script -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
@@ -123,10 +124,8 @@
 
   <section id="booking">
     <h2>Book Your MexiCut</h2>
-    <p><strong>Fade or Trim: $20 &nbsp;·&nbsp; Both: $25. Times available:</strong><br>
-    Saturdays: 8:00am – 6:00pm<br>
-    Tuesdays & Thursdays: 3:30pm – 4:30pm</p>
-    
+      <p class="booking-price">Fade or Trim <strong>$20</strong> <span aria-hidden="true">·</span> Both <strong>$25</strong></p>
+
     <!-- Logged-in user info banner -->
     <div id="loggedInBanner" style="display: none; background: #1a3a1a; border: 2px solid #4CAF50; border-radius: 8px; padding: 15px; margin-bottom: 20px; text-align: center;">
       <p style="color: #4CAF50; margin: 0; font-size: 14px;">
@@ -167,8 +166,26 @@
         </div>
       </div>
 
+    <div id="openingHours" class="opening-hours" aria-label="Opening hours">
+      <div class="hours-header"><h3>Select your date</h3><button type="button" data-hours-today>Today</button></div>
+      <nav class="hours-nav" aria-label="Browse opening hours by week">
+        <button type="button" data-hours-prev aria-label="Previous week">←</button>
+        <span data-hours-week aria-live="polite"></span>
+        <button type="button" data-hours-next aria-label="Next week">→</button>
+      </nav>
+      <div class="hours-days" data-hours-days role="group" aria-label="Days of the week"></div>
+      <p class="hours-legend">— Closed</p>
+      <div class="hours-details">
+        <div aria-live="polite" aria-atomic="true"><h4 data-hours-date></h4><p data-hours-time>Loading opening hours…</p></div>
+      </div>
+      <div id="timeSlots" role="group" aria-label="Available appointment times"></div>
+      <p class="hours-slot-status" data-hours-slot-status role="status"></p>
+      <p class="hours-swipe">← <span>Swipe to explore future weeks</span> →</p>
+      <noscript>Enable JavaScript to view opening hours and book an appointment.</noscript>
+    </div>
+
       <textarea placeholder="Notes (optional)"></textarea>
-      <!-- calendar and timeSlots will be injected here -->
+      <!-- Date and time are selected in the weekly calendar above. -->
       <button type="submit">Confirm Booking</button>
     </form>
     
@@ -385,8 +402,9 @@
   <script src="js/auth.js?v=wrapped2026"></script>
   <script src="js/user-bookings.js?v=5.1"></script>
   <script src="js/auth-ui.js"></script>
+  <script src="js/opening-hours.js?v=inline-final20261207"></script>
   <!-- Final JS file with calendar + Firebase logic -->
-  <script defer src="js/booking.js?v=5.5"></script>
+  <script defer src="js/booking.js?v=inline20261207"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
 
 </body>

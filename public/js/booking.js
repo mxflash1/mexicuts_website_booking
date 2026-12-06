@@ -427,128 +427,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   
   const form = document.getElementById("bookingForm");
 
-  const bookingDateInput = document.createElement("input");
-  bookingDateInput.setAttribute("type", "text");
-  bookingDateInput.setAttribute("id", "bookingDate");
-  bookingDateInput.setAttribute("placeholder", "Select a date");
-  bookingDateInput.setAttribute("readonly", "true"); // Prevent keyboard on mobile
-  bookingDateInput.required = true;
-  
-  // Add mobile-specific styling
-  bookingDateInput.style.cursor = "pointer";
-  bookingDateInput.style.userSelect = "none";
-
-  const slotContainer = document.createElement("div");
-  slotContainer.id = "timeSlots";
-
-  const notesField = form.querySelector("textarea");
-  form.insertBefore(bookingDateInput, notesField);
-  form.insertBefore(slotContainer, notesField);
-
-  // Fetch all booked slots once on load
-  // IMPORTANT: Do not read the private `bookings` collection from the public website.
-  // We read from `bookedSlots` instead (contains only timeSlot, no PII).
-  db.collection("bookedSlots").onSnapshot(snapshot => {
-    bookedSlots = snapshot.docs.map(doc => doc.data().timeSlot).filter(Boolean);
-  });
-  
-
-  flatpickr(bookingDateInput, {
-    dateFormat: "Y-m-d",
-    minDate: "today",
-    disableMobile: false, // Enable mobile-friendly calendar
-    clickOpens: true,
-    allowInput: false, // Prevent manual input to avoid issues
-    disable: [
-      function(date) {
-        const day = date.toLocaleString('en-US', { weekday: 'long' });
-        const enabledDays = availabilityManager.getEnabledDays();
-        
-        // Check if the day is enabled
-        if (!enabledDays.includes(day)) {
-          return true;
-        }
-        
-        // Check if the date is today or earlier (mobile-friendly)
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()); // Start of today
-        
-        // Convert the date parameter to start of day for accurate comparison
-        const selectedDateStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-        
-        // If the selected date is today or earlier, disable it
-        if (selectedDateStart <= today) {
-          return true;
-        }
-        
-        // Check if the date is blocked
-        // Fix timezone issue - use local date instead of UTC
-        const year = date.getFullYear();
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const dayOfMonth = String(date.getDate()).padStart(2, '0');
-        const dateStr = `${year}-${month}-${dayOfMonth}`;
-        console.log('Checking date:', dateStr, 'Is blocked?', availabilityManager.isDateBlocked(dateStr));
-        if (availabilityManager.isDateBlocked(dateStr)) {
-          console.log('Date is blocked:', dateStr);
-          return true;
-        }
-        
-        return false;
-      }
-    ],
-    onChange: function(selectedDates, dateStr) {
-      const selectedDate = selectedDates[0];
-      if (!selectedDate) {
-        slotContainer.innerHTML = '';
-        slotContainer.classList.remove('active');
-        const hiddenSlot = document.getElementById('timeSlotHidden');
-        if (hiddenSlot) hiddenSlot.value = '';
-        return;
-      }
-      const weekday = selectedDate.toLocaleString('en-US', { weekday: 'long' });
-      const slots = timeSlotsMap[weekday] || [];
-
-      slotContainer.innerHTML = '';
-      slotContainer.classList.add('active');
-
-      slots.forEach(time => {
-        const fullSlot = `${dateStr} ${time}`;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.textContent = time;
-
-        if (bookedSlots.includes(fullSlot)) {
-          btn.disabled = true;
-          btn.style.backgroundColor = '#a00';
-          btn.style.opacity = '0.5';
-          btn.title = 'Already booked';
-        } else if (availabilityManager.isSlotBlocked(dateStr, time)) {
-          btn.disabled = true;
-          btn.style.backgroundColor = '#444';
-          btn.style.opacity = '0.5';
-          btn.title = 'Unavailable';
-        } else {
-          btn.onclick = () => {
-            document.querySelectorAll("#timeSlots button").forEach(b => b.classList.remove("time-selected"));
-            btn.classList.add("time-selected");
-          
-            let hidden = document.getElementById('timeSlotHidden');
-            if (!hidden) {
-              hidden = document.createElement('input');
-              hidden.type = 'hidden';
-              hidden.name = 'timeSlot';
-              hidden.id = 'timeSlotHidden';
-              form.appendChild(hidden);
-            }
-            hidden.value = fullSlot;
-            showPopup("🎉 Your MexiCut date has been selected! 🎉");
-          };
-          
-        }
-
-        slotContainer.appendChild(btn);
-      });
-    }
+  // The weekly calendar is the booking date picker. Rescheduling keeps its own picker.
+  window.MexiOpeningHours.connectBooking(form, availabilityManager, db, slots => {
+    bookedSlots = slots;
   });
 
   // Add name validation to the name input field
@@ -794,6 +675,7 @@ async function initializeAvailability() {
     console.log('Full config:', config);
   } catch (error) {
     console.error('Failed to initialize availability:', error);
+    updateScheduleDisplay();
     // Fallback to hardcoded values
     timeSlotsMap = {
       'Saturday': ['08:00 AM','08:30 AM','09:00 AM','09:30 AM','10:00 AM','10:30 AM','11:00 AM','11:30 AM','12:00 PM','12:30 PM','01:00 PM','01:30 PM','02:00 PM','02:30 PM','03:00 PM','03:30 PM','04:00 PM','04:30 PM','05:00 PM','05:30 PM'],
@@ -805,6 +687,10 @@ async function initializeAvailability() {
 
 // Update the schedule display text on the page
 function updateScheduleDisplay() {
+  if (document.getElementById('openingHours') && window.MexiOpeningHours) {
+    window.MexiOpeningHours.mount(db, availabilityManager);
+    return;
+  }
   const bookingSection = document.querySelector('#booking p');
   if (bookingSection && availabilityManager.config) {
     bookingSection.innerHTML = availabilityManager.getScheduleDisplayText();
