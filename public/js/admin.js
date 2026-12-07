@@ -873,6 +873,122 @@ document.addEventListener("DOMContentLoaded", function () {
   // MANUAL BOOKING FUNCTIONALITY
   // ===========================================================================
 
+  const clientMode = document.getElementById('manualClientMode');
+  const clientPicker = document.getElementById('manualClientPicker');
+  const clientSearch = document.getElementById('manualClientSearch');
+  const clientSelect = document.getElementById('manualClientSelect');
+  const clientStatus = document.getElementById('manualClientStatus');
+  const clientRetry = document.getElementById('manualClientRetry');
+  const manualName = document.getElementById('manualName');
+  const manualPhone = document.getElementById('manualPhone');
+  let manualClients = [];
+  let selectedManualClient = null;
+  let clientLoadVersion = 0;
+  let manualDetails = { name: '', phone: '' };
+
+  function clearClientSelection() {
+    selectedManualClient = null;
+    manualName.value = '';
+    manualPhone.value = '';
+    manualName.readOnly = false;
+    manualPhone.readOnly = false;
+  }
+
+  function renderManualClients() {
+    const search = clientSearch.value.trim().toLowerCase();
+    const digits = search.replace(/\D/g, '');
+    const matches = manualClients.filter(client =>
+      [client.name, client.phone, client.email].some(value => String(value || '').toLowerCase().includes(search)) ||
+      (digits.length >= 3 && String(client.phone || '').replace(/\D/g, '').includes(digits))
+    );
+    clientSelect.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select a client…';
+    clientSelect.appendChild(placeholder);
+    matches.forEach(client => {
+      const option = document.createElement('option');
+      option.value = client.id;
+      option.textContent = [client.name || 'Unnamed client', client.phone, client.email].filter(Boolean).join(' · ');
+      clientSelect.appendChild(option);
+    });
+    clientSelect.value = '';
+    clientSelect.disabled = matches.length === 0;
+    clientStatus.textContent = !manualClients.length
+      ? 'No clients yet. Choose “Enter customer details” to create this booking.'
+      : !matches.length ? 'No matching clients. Try another name, phone or email.'
+      : `${matches.length} client${matches.length === 1 ? '' : 's'} found. Select one to link the booking.`;
+  }
+
+  async function loadManualClients() {
+    const version = ++clientLoadVersion;
+    manualClients = [];
+    clearClientSelection();
+    clientSelect.replaceChildren();
+    clientSelect.disabled = true;
+    clientSearch.disabled = true;
+    clientRetry.hidden = true;
+    clientStatus.textContent = 'Loading clients…';
+    try {
+      const snapshot = await window.db.collection('users').get();
+      if (version !== clientLoadVersion || clientMode.value !== 'existing') return;
+      // The Firestore document ID is authoritative, even if a profile has an id field.
+      manualClients = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+      manualClients.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')) || a.id.localeCompare(b.id));
+      clientSearch.disabled = false;
+      renderManualClients();
+    } catch (error) {
+      if (version !== clientLoadVersion || clientMode.value !== 'existing') return;
+      clientStatus.textContent = 'Could not load clients. Retry or choose “Enter customer details”.';
+      clientRetry.hidden = false;
+    }
+  }
+
+  clientMode.onchange = function() {
+    const existing = clientMode.value === 'existing';
+    clientPicker.hidden = !existing;
+    clientSelect.required = existing;
+    if (existing) {
+      manualDetails = { name: manualName.value, phone: manualPhone.value };
+      clientSearch.value = '';
+      return loadManualClients();
+    }
+    ++clientLoadVersion;
+    clearClientSelection();
+    manualName.value = manualDetails.name;
+    manualPhone.value = manualDetails.phone;
+    clientSelect.disabled = true;
+  };
+  clientSearch.oninput = function() {
+    clearClientSelection();
+    renderManualClients();
+  };
+  clientSelect.onchange = function() {
+    clearClientSelection();
+    selectedManualClient = manualClients.find(client => client.id === clientSelect.value) || null;
+    if (!selectedManualClient) return;
+    manualName.value = selectedManualClient.name || '';
+    manualPhone.value = selectedManualClient.phone || '';
+    manualName.readOnly = Boolean(manualName.value);
+    manualPhone.readOnly = Boolean(manualPhone.value);
+    clientStatus.textContent = !manualName.value || !manualPhone.value
+      ? 'This client is selected. Fill in the missing details below for this booking.'
+      : 'This booking will be linked to the selected client’s account.';
+  };
+  document.getElementById('manualClientReload').onclick = loadManualClients;
+
+  function resetManualClientPicker() {
+    ++clientLoadVersion;
+    clientMode.value = 'manual';
+    clientPicker.hidden = true;
+    clientSelect.required = false;
+    clientSelect.disabled = true;
+    clientSearch.value = '';
+    manualClients = [];
+    manualDetails = { name: '', phone: '' };
+    clearClientSelection();
+  }
+
   // Manual bookings can be placed on quarter-hour boundaries, independently
   // of the customer-facing availability slot duration.
   const manualTimeSelect = document.getElementById("manualTime");
@@ -925,8 +1041,10 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("manualBookingForm").onsubmit = async function(e) {
     e.preventDefault();
 
-    const name = document.getElementById("manualName").value;
-    const phone = document.getElementById("manualPhone").value;
+    let name = manualName.value.trim();
+    let phone = manualPhone.value.trim();
+    const existingClient = clientMode.value === 'existing';
+    const selectedClientId = selectedManualClient?.id;
     const date = document.getElementById("manualDate").value; // YYYY-MM-DD
     const time = document.getElementById("manualTime").value; // "08:00 AM"
     const notes = document.getElementById("manualNotes").value;
@@ -935,24 +1053,35 @@ document.addEventListener("DOMContentLoaded", function () {
     const timeSlot = `${date} ${time}`;
 
     return AdminActions.run('manualBooking', [document.getElementById('manualBookingForm')], 'Creating booking…', async () => {
-    // Check if this phone number belongs to an existing user
+    // Explicit client selection takes precedence over legacy phone matching.
     let userId = null;
-    try {
-      const usersSnapshot = await window.db.collection('users')
-        .where('phone', '==', phone)
-        .get();
+    if (existingClient) {
+      if (!selectedClientId) throw new Error('Select an existing client before creating the booking.');
+      const client = await window.db.collection('users').doc(selectedClientId).get();
+      if (!client.exists) throw new Error('This client account no longer exists. Select another client.');
+      const profile = client.data();
+      userId = selectedClientId;
+      name = String(profile.name || name).trim();
+      phone = String(profile.phone || phone).trim();
+    } else {
+      try {
+        const usersSnapshot = await window.db.collection('users')
+          .where('phone', '==', phone)
+          .get();
 
-      if (!usersSnapshot.empty) {
-        // User exists - get their userId
-        userId = usersSnapshot.docs[0].id;
-        const userData = usersSnapshot.docs[0].data();
-        console.log(`Found existing user: ${userData.name} (${userId})`);
-      } else {
-        console.log('No user account found for this phone number - booking as guest');
+        if (!usersSnapshot.empty) {
+          // User exists - get their userId
+          userId = usersSnapshot.docs[0].id;
+          const userData = usersSnapshot.docs[0].data();
+          console.log(`Found existing user: ${userData.name} (${userId})`);
+        } else {
+          console.log('No user account found for this phone number - booking as guest');
+        }
+      } catch (error) {
+        console.error('Error checking for existing user:', error);
       }
-    } catch (error) {
-      console.error('Error checking for existing user:', error);
     }
+    if (!name || !phone) throw new Error('Enter a customer name and phone number.');
 
     // Create booking data
     const bookingData = {
@@ -1008,6 +1137,7 @@ document.addEventListener("DOMContentLoaded", function () {
       showStatusMessage(`✅ Booking created successfully!${userId ? ' (Linked to user account)' : ' (Guest booking)'}`, "success");
       document.getElementById("manualBookingModal").style.display = "none";
       document.getElementById("manualBookingForm").reset();
+      resetManualClientPicker();
       
       // Reload calendar to show new booking
       syncBookingView(newBookingRef.id, { ...bookingData, id: newBookingRef.id });

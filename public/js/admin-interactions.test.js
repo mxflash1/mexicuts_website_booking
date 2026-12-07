@@ -8,13 +8,13 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a,b) 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function setup(files) {
   const {document, window} = parseHTML(fs.readFileSync(require.resolve('../admin_mxcts2010.html'), 'utf8'));
-  const records = { bookings: new Map(), users: new Map() };
+  const records = { bookings: new Map(), users: new Map(), bookedSlots: new Map() };
   const calls = { writes: [], reads: [], requests: [], reloads: 0, timers: [] };
   let writeGate = null, fetchGate = null;
   const snapshot = docs => ({ docs, empty: !docs.length, size: docs.length, forEach: fn => docs.forEach(fn) });
   const db = { collection(name) {
     const filters=[];
-    const query={where(...filter){filters.push(filter);return query;},async get(){calls.reads.push(name);return snapshot([...records[name]||[]].filter(([id,data])=>filters.every(([field,op,val])=>op==='in'?val.includes(data[field]):data[field]===val)).map(([id,data])=>({id,data:()=>({...data})})));},doc(id){return {id, async get(){const data=records[name]?.get(id);return {exists:!!data,data:()=>data};},async update(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;Object.assign(records[name].get(id),data);},async delete(){calls.writes.push({name,id,deleted:true});if(writeGate)await writeGate.promise;records[name]?.delete(id);}};}};return query;
+    const query={where(...filter){filters.push(filter);return query;},async get(){calls.reads.push(name);return snapshot([...records[name]||[]].filter(([id,data])=>filters.every(([field,op,val])=>op==='in'?val.includes(data[field]):data[field]===val)).map(([id,data])=>({id,data:()=>({...data})})));},doc(id='new-booking'){return {id, async set(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;records[name].set(id,{...data});}, async get(){const data=records[name]?.get(id);return {exists:!!data,data:()=>data};},async update(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;Object.assign(records[name].get(id),data);},async delete(){calls.writes.push({name,id,deleted:true});if(writeGate)await writeGate.promise;records[name]?.delete(id);}};}};return query;
   }};
   const sandbox={document,console:{log(){},warn(){},error(){}},Intl,Date,Map,Set,Promise,URLSearchParams,db,innerWidth:390,innerHeight:844,isAdmin:true,
     setTimeout(fn,ms){calls.timers.push({fn,ms});return calls.timers.length;},clearTimeout(){},requestAnimationFrame(){},
@@ -113,4 +113,110 @@ test('sheet UI hides verified matches, labels conflicts, and fails closed on dat
  assert.equal(el.querySelector('.list-card').querySelector('button'),null);
  h.context.db={collection(){throw Error('Offline');}};await h.run('loadUnmatchedSheetRows()');
  assert.match(el.textContent,/Couldn't load sheet rows/);assert.equal(el.querySelector('button'),null);
+});
+
+
+async function manualBookingHarness() {
+ const h=setup(['admin.js']);
+ h.el=id=>h.document.getElementById(id);
+ // Linkedom does not implement native select assignment or form.reset().
+ for(const id of ['manualClientMode','manualClientSelect','manualTime']) {
+  const select=h.el(id);
+  Object.defineProperty(select,'value',{configurable:true,get(){return this.querySelector('option[selected]')?.getAttribute('value') || '';},set(value){for(const option of this.querySelectorAll('option'))option.toggleAttribute('selected',option.getAttribute('value')===value);}});
+ }
+ h.el('manualClientMode').value='manual';
+ h.el('manualBookingForm').reset=()=>{for(const el of h.el('manualBookingForm').querySelectorAll('input,textarea'))el.value='';};
+ h.run('firebase.firestore.FieldValue={serverTimestamp:()=>123}');
+ h.start();await flush();
+ h.existing=async()=>{h.el('manualClientMode').value='existing';await h.el('manualClientMode').onchange();};
+ h.select=id=>{h.el('manualClientSelect').value=id;h.el('manualClientSelect').onchange();};
+ h.submit=()=>{h.el('manualDate').value='2027-02-01';h.el('manualTime').value='10:15 AM';return h.el('manualBookingForm').onsubmit({preventDefault(){}});};
+ return h;
+}
+
+test('existing-client booking links exact document ID, even with shared phone and stale profile id',async()=>{
+ const h=await manualBookingHarness();
+ h.records.users.set('other',{name:'Other client',phone:'0400000000'});
+ h.records.users.set('chosen',{name:'Chosen client',phone:'0400000000',email:'chosen@example.test',id:'wrong-id'});
+ await h.existing();h.select('chosen');
+ assert.equal(h.el('manualName').value,'Chosen client');assert.equal(h.el('manualPhone').readOnly,true);
+ await h.submit();
+ const saved=h.records.bookings.get('new-booking');
+ assert.equal(saved.userId,'chosen');assert.equal(saved.name,'Chosen client');assert.equal(saved.status,'approved');
+ assert.equal(saved.timeSlot,'2027-02-01 10:15 AM');assert.equal(h.records.bookedSlots.size,1);
+ assert.equal(h.records.users.get('chosen').bookingCount,1);assert.equal(h.context.calendar.events.get('new-booking').title,'Chosen client');
+ assert.equal(h.el('manualClientMode').value,'manual');assert.equal(h.el('manualClientPicker').hidden,true);assert.equal(h.el('manualName').readOnly,false);
+});
+
+test('client search matches names, email and phone digits and clears old identity',async()=>{
+ const h=await manualBookingHarness();
+ h.records.users.set('c1',{name:'Alex <script>',phone:'0400 123 456',email:'alex@example.test'});
+ h.records.users.set('c2',{name:'Alex Smith',phone:'0411111111',email:'smith@example.test'});
+ await h.existing();assert.equal(h.el('manualClientSelect').options.length,3);
+ assert.equal(h.el('manualClientSelect').querySelector('script'),null);
+ for(const search of ['EXAMPLE.TEST','0400123','<script>']){
+  h.select('c1');h.el('manualClientSearch').value=search;h.el('manualClientSearch').oninput();
+  assert.equal(h.el('manualName').value,'');assert.equal(h.el('manualClientSelect').value,'');
+  assert.ok([...h.el('manualClientSelect').options].some(option=>option.value==='c1'));
+ }
+ h.el('manualClientSearch').value='unknown';h.el('manualClientSearch').oninput();
+ assert.match(h.el('manualClientStatus').textContent,/No matching/);
+ await h.submit();assert.equal(h.calls.writes.length,0);assert.match(h.el('manualBookingForm').textContent,/Select an existing client/);
+});
+
+test('switching back to manual entry restores draft and preserves phone-based linking',async()=>{
+ const h=await manualBookingHarness();h.el('manualName').value='Walk-in';h.el('manualPhone').value='0499999999';
+ h.records.users.set('c1',{name:'Selected',phone:'0400000000'});
+ h.records.users.set('manual',{name:'Walk-in',phone:'0499999999'});
+ await h.existing();h.select('c1');h.el('manualClientMode').value='manual';h.el('manualClientMode').onchange();
+ assert.equal(h.el('manualName').value,'Walk-in');assert.equal(h.el('manualPhone').readOnly,false);
+ await h.submit();assert.equal(h.records.bookings.get('new-booking').userId,'manual');
+});
+
+test('manual guest booking still works without a matching account',async()=>{
+ const h=await manualBookingHarness();h.el('manualName').value='Guest';h.el('manualPhone').value='0400000000';
+ await h.submit();assert.equal(h.records.bookings.get('new-booking').userId,undefined);
+});
+
+test('existing client is reread before save and deleted accounts cannot become guest bookings',async()=>{
+ const h=await manualBookingHarness();h.records.users.set('c1',{name:'Before',phone:'0400000000'});
+ await h.existing();h.select('c1');h.records.users.delete('c1');await h.submit();
+ assert.equal(h.calls.writes.length,0);assert.match(h.el('manualBookingForm').textContent,/no longer exists/);
+ h.records.users.set('c1',{name:'After',phone:'0411111111'});await h.submit();
+ assert.equal(h.records.bookings.get('new-booking').name,'After');assert.equal(h.records.bookings.get('new-booking').phone,'0411111111');
+});
+
+test('client without phone can receive booking-only contact details without changing account',async()=>{
+ const h=await manualBookingHarness();h.records.users.set('c1',{name:'No phone'});
+ await h.existing();h.select('c1');assert.equal(h.el('manualPhone').readOnly,false);
+ await h.submit();assert.equal(h.calls.writes.length,0);
+ h.el('manualPhone').value='0400000000';await h.submit();
+ assert.equal(h.records.bookings.get('new-booking').userId,'c1');assert.equal(h.records.users.get('c1').phone,undefined);
+});
+
+test('client-list failure supports retry; late loading cannot overwrite manual details',async()=>{
+ const h=await manualBookingHarness();const db=h.context.db;
+ h.context.db={collection(){throw Error('offline');}};await h.existing();
+ assert.equal(h.el('manualClientRetry').hidden,false);assert.equal(h.el('manualClientSelect').disabled,true);
+ h.context.db=db;h.records.users.set('c1',{name:'Test',phone:'0400000000'});
+ await h.el('manualClientReload').onclick();assert.equal(h.el('manualClientRetry').hidden,true);assert.equal(h.el('manualClientSelect').disabled,false);
+ const gate=deferred();h.context.db={collection:()=>({get:()=>gate.promise})};
+ const loading=h.el('manualClientReload').onclick();
+ h.el('manualClientMode').value='manual';h.el('manualClientMode').onchange();h.el('manualName').value='Draft';
+ gate.resolve({docs:[{id:'late',data:()=>({name:'Late'})}]});await loading;
+ assert.equal(h.el('manualName').value,'Draft');assert.equal(h.el('manualClientPicker').hidden,true);
+});
+
+test('empty client list cannot create an unlinked existing-client booking',async()=>{
+ const h=await manualBookingHarness();await h.existing();assert.match(h.el('manualClientStatus').textContent,/No clients yet/);
+ await h.submit();assert.equal(h.calls.writes.length,0);
+});
+
+test('repeated submission creates only one booking while the selected account is being saved',async()=>{
+ const h=await manualBookingHarness();h.records.users.set('c1',{name:'Test',phone:'0400000000'});
+ await h.existing();h.select('c1');const gate=deferred();h.gateWrites(gate);
+ const first=h.submit();await flush();await h.submit();
+ assert.equal(h.calls.writes.filter(call=>call.name==='bookings').length,1);
+ gate.resolve();await first;
+ assert.equal(h.records.bookings.size,1);assert.equal(h.records.bookedSlots.size,1);
 });
