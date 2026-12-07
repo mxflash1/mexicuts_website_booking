@@ -3,18 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#161414" />
+  <meta name="theme-color" content="#0E1014" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>MexiCuts Admin</title>
-  <meta name="apple-mobile-web-app-title" content="MexiCuts Admin" />
-  <link rel="manifest" href="/admin.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/icons/mexicuts-admin-v1-180.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/icons/mexicuts-admin-v1-192.png" />
+  <title>Mexi Cuts Admin</title>
 
   <link rel="stylesheet" href="css/style.css" />
-  <link rel="stylesheet" href="css/admin.css?v=pilot-20261207" />
-  <link rel="stylesheet" href="css/admin-redesign.css?v=20261203" />
+  <link rel="stylesheet" href="css/admin.css" />
 
   <!-- FullCalendar -->
   <link href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.9/index.global.min.css" rel="stylesheet" />
@@ -24,8 +19,6 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
-  <link rel="stylesheet" href="css/admin-voice.css?v=20261204" />
-  <script type="module" src="js/admin-voice-launcher.js?v=20261204-live"></script>
 </head>
 <body>
 
@@ -149,7 +142,13 @@
   <!-- ================== Header ================== -->
   <header class="app-header" role="banner">
     <div class="app-header__inner">
-      <div class="app-brand" aria-label="MexiCuts Admin"><span class="app-brand__script">MexiCuts</span><span class="app-brand__section">Admin</span></div>
+      <div class="app-brand">
+        <span class="app-brand__mark" aria-hidden="true">MC</span>
+        <div>
+          <div class="app-brand__title">Mexi Cuts</div>
+          <div class="app-brand__sub">Admin</div>
+        </div>
+      </div>
       <div class="app-header__actions" id="appHeaderActions"></div>
     </div>
   </header>
@@ -173,7 +172,6 @@
         Add manual booking
       </button>
 
-      <div class="calendar-legend" aria-label="Calendar shading"><span>Available</span><span>Closed</span><span>Blocked</span></div>
       <div class="calendar-shell">
         <div id="calendar"></div>
       </div>
@@ -191,7 +189,7 @@
               <svg class="icon-leading"><use href="#i-hourglass"/></svg>
               Pending bookings
             </div>
-            <div class="card__subtitle">Accept to confirm and notify the client, or reject to clear spam.</div>
+            <div class="card__subtitle">Accept to confirm and send the SMS, or reject to clear spam.</div>
           </div>
         </div>
         <div id="pendingBookingsList"></div>
@@ -407,6 +405,7 @@
     <!-- ============== LEADERBOARD TAB ============== -->
     <section id="leaderboard-tab" class="tab-content" aria-labelledby="leaderboard-title">
       <h1 id="leaderboard-title" class="page-title">Leaderboard</h1>
+      <p class="page-subtitle">All ranked clients — ordered by frequency. Lower average weeks between visits = higher rank.</p>
       <div id="adminLeaderboardList">
         <div class="loading-state"><span class="loading-state__spinner" aria-hidden="true"></span> Loading…</div>
       </div>
@@ -426,7 +425,7 @@
     </button>
     <button class="nav-item" type="button" role="tab" aria-controls="hours-tab" aria-selected="false" onclick="switchTab('hours')">
       <svg class="nav-icon" aria-hidden="true"><use href="#i-clock"/></svg>
-      <span>Availability</span>
+      <span>Hours</span>
     </button>
     <button class="nav-item" type="button" role="tab" aria-controls="payments-tab" aria-selected="false" onclick="switchTab('payments')">
       <svg class="nav-icon" aria-hidden="true"><use href="#i-dollar"/></svg>
@@ -438,7 +437,7 @@
     </button>
     <button class="nav-item" type="button" role="tab" aria-controls="leaderboard-tab" aria-selected="false" onclick="switchTab('leaderboard')">
       <svg class="nav-icon" aria-hidden="true"><use href="#i-trophy"/></svg>
-      <span>Leaderboard</span>
+      <span>Board</span>
     </button>
   </nav>
 
@@ -541,7 +540,7 @@
         <div>
           <button type="button" id="resendSmsBtn" class="btn btn-ghost btn-block">
             <svg class="btn-icon"><use href="#i-bell"/></svg>
-            Resend appointment update
+            Resend reschedule SMS
           </button>
           <div id="lastSmsSentLabel" style="text-align:center; color: var(--text-tertiary); font-size: var(--text-xs); margin-top: var(--space-1);"></div>
         </div>
@@ -653,12 +652,11 @@
   <script src="js/firebase-config.js"></script>
   <script src="js/admin-auth.js"></script>
   <script src="js/availability-utils.js"></script>
-  <script src="js/admin-availability.js?v=20261203"></script>
+  <script src="js/admin-availability.js"></script>
   <script src="js/admin-actions.js"></script>
-  <script src="js/admin-redesign.js?v=20261203"></script>
   <script src="js/admin.js?v=20261207-client-picker"></script>
-  <script src="js/admin-payments.js?v=20261203-reconcile-ready"></script>
-  <script src="js/admin-clients.js?v=20261207-wallet-delivery"></script>
+  <script src="js/admin-payments.js?v=20261203-reconcile"></script>
+  <script src="js/admin-clients.js"></script>
 
   <script>
     // Tab switching
