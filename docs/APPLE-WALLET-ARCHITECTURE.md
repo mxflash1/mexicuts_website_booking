@@ -15,7 +15,7 @@ Status: per-client invitation pilot live on 7 December 2026. Only the owner’s 
 
 ## Operational configuration
 
-The selected Pass Type ID is `pass.com.orbanlabs.walletcontentdelivery`, team `G3AXWXAN8F`, using the user's approved Orban Labs Keychain identity. Certificate expiry: 21 September 2027. Signing credentials are in Firebase Secret Manager, never source control. Preserve `WALLET_AUTH_SECRET` for issued passes; rotating it invalidates their authentication.
+The selected Pass Type ID is `pass.au.mexicuts.mexicard`, team `G3AXWXAN8F` (Orban Labs), with certificate expiry 8 January 2028. It replaces `pass.com.orbanlabs.walletcontentdelivery` for the owner-only notification-icon cache test. The replacement uses a new serial while preserving the member number and card artwork; the owner must remove the old pass and add the new one. Prior signing versions and identity/registration backups are retained for rollback. Signing credentials are in Firebase Secret Manager, never source control. Preserve `WALLET_AUTH_SECRET` for issued passes; rotating it invalidates their authentication. `getOrCreatePassIdentity` rejects a stored pass type that differs from signing configuration, requiring an explicit migration rather than generating an invalid pass.
 
 The independent `syncWalletBooking` Firestore trigger refreshes cards on booking creation, approval/rejection, cancellation, rescheduling, service changes and client reassignment. `pushWalletPassUpdate` retries failed APNs requests; it ignores delivery-status-only document writes to avoid loops. APNs receives an empty JSON dictionary using the pass certificate over HTTP/2. Updates may be stored by APNs for up to 24 hours for offline devices.
 

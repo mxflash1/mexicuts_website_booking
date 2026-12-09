@@ -13,7 +13,13 @@ async function getOrCreatePassIdentity(db, admin, { clientId, passTypeIdentifier
   const ref = db.collection('walletPasses').doc(clientId);
   return db.runTransaction(async transaction => {
     const snapshot = await transaction.get(ref);
-    if (snapshot.exists) return { id: snapshot.id, ...snapshot.data(), authenticationToken };
+    if (snapshot.exists) {
+      const existing = snapshot.data();
+      // A new signing identity requires an explicit migration, not an invalid
+      // pass signed with a certificate belonging to a different pass type.
+      if (existing.passTypeIdentifier !== passTypeIdentifier) throw new Error('WALLET_PASS_IDENTITY_MISMATCH');
+      return { id: snapshot.id, ...existing, authenticationToken };
+    }
     const cursorRef = db.collection('walletMetadata').doc('updates');
     const cursor = await transaction.get(cursorRef);
     const updateTag = Number(cursor.data()?.value || 0) + 1;
