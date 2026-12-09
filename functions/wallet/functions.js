@@ -1,6 +1,8 @@
 'use strict';
 
 const admin = require('firebase-admin');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { sendFrequencyReminders } = require('./frequency-reminders');
 const { defineSecret } = require('firebase-functions/params');
 const { onRequest } = require('firebase-functions/v2/https');
 const { onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/firestore');
@@ -239,4 +241,12 @@ const pushWalletPassUpdate = onDocumentUpdated({
   if (await walletEnabled(admin.firestore(), event.params.clientId)) await pushPassUpdate(admin.firestore(), admin, event.params.clientId);
 });
 
-module.exports = { downloadWalletPass, resolveWalletAction, walletPassWebService, pushWalletPassUpdate, adminWalletCard, syncWalletBooking };
+const sendWalletFrequencyReminders = onSchedule({
+  region: 'us-central1', schedule: 'every day 09:00', timeZone: 'Australia/Brisbane',
+  retryCount: 3, maxInstances: 1, timeoutSeconds: 540
+}, async () => {
+  const result = await sendFrequencyReminders(admin.firestore(), admin);
+  console.info('Wallet frequency reminders queued:', result.queued);
+});
+
+module.exports = { sendWalletFrequencyReminders, downloadWalletPass, resolveWalletAction, walletPassWebService, pushWalletPassUpdate, adminWalletCard, syncWalletBooking };

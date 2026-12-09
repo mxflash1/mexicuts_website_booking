@@ -23,7 +23,7 @@ Pass update cursors are allocated from a shared transactional `walletMetadata/up
 
 `adminWalletCard` requires a verified, non-revoked admin ID token. It supports only client-card download and refresh. `notifyReschedule` also requires admin authentication and reads recipient/details from the saved booking; request-supplied phone numbers are not used.
 
-The existing Cloud Tasks reminder scheduling and duplicate-delivery protection remain in place. Its receipt distinguishes a Wallet update queued from an SMS accepted. No recurring Wallet scan is added. Frequency reminders remain a local model only, outside this release.
+The existing Cloud Tasks reminder scheduling and duplicate-delivery protection remain in place. Its receipt distinguishes a Wallet update queued from an SMS accepted. The daily Wallet frequency scan is described in the December 9 frequency-reminder entry below.
 
 
 ## Existing system map
@@ -124,7 +124,7 @@ The raw Wallet authentication token is never persisted. It is deterministically 
 
 - Confirmation: approval marks the pass updated with `booking-confirmation:<bookingId>`. A changed appointment field carries `changeMessage`.
 - 24-hour reminder: the scheduler claims `appointment-24h:<bookingId>` transactionally before bumping the pass. A hidden back-field value changes to trigger its `changeMessage`; visible appointment fields remain unchanged.
-- Frequency reminder: the scheduler calculates a median interval from approved past bookings, requires at least three visits for personalization, otherwise uses the business default. It only considers clients without an approved future booking. The cycle key is based on the last completed booking and estimated due date, and is persisted before an update is sent.
+- Frequency reminder: the daily scheduler uses the arithmetic average from at least two distinct approved visit days since February 14, 2026, matching admin stats. No business-default reminder is sent. Upcoming approved or pending bookings suppress it. A transactional claim keyed by the last visit prevents repeats even if earlier history changes.
 
 Wallet APNs is only a signal that tells Wallet to retrieve the latest pass. It is not used as a generic push-notification payload.
 
@@ -232,3 +232,14 @@ Verified 34 Wallet tests including the production pass packager, syntax/whitespa
 ### Notification-only deployment — 2026-12-09
 
 User approved deployment, commit and push. Updated downloadWalletPass, walletPassWebService, adminWalletCard and syncWalletBooking from each function's current production archive; all four ACTIVE with configuration preserved. No Hosting release or artwork changes. Verified 121 tests in an isolated commit tree and executed the actual packaged trigger callbacks against synthetic pending/approval events (no live bookings), confirming no queued update for pending creation and confirmation on approval. Final live signed card verified with organizationName MexiCard, valid cryptographic signature and unchanged six artwork images. Exactly one enabled enrollment still matches the owner's admin account. Requested only that owner's card refresh, update cursor 15; physical notification-title/icon-cache presentation remains for the owner to check. Audit: `/tmp/mexicard-notifications-release/`.
+
+
+### 2026-12-09 — Average-frequency haircut reminders (deployed)
+
+`sendWalletFrequencyReminders` runs at 09:00 Australia/Brisbane daily. For installed, enabled Wallet clients, it queues “You're due for a haircut! Book your next visit at Mexi Cuts.” on or after their last visit plus their average interval, rounded up to a whole day. Distinct Brisbane visit days and the February 14 tracking cutoff match admin frequency stats; fewer than two visits means no reminder. Approved past bookings (including legacy missing-status bookings) count as visits, matching the existing app's completion convention. Cancelled/rejected/pending past bookings do not count.
+
+Future approved bookings or pending requests suppress reminders. Global Wallet enablement, per-client enrollment, existing user/pass and a matching registration with a usable device token are required. Set `settings/wallet.frequencyRemindersEnabled` to false to disable this job independently. No SMS fallback or new client enrollment is introduced.
+
+The transaction reads booking history and gates together, persists the last-visit cycle and advances the pass cursor atomically. Retries skip already-claimed cycles; a new completed visit enables a new cycle. APNs delivery uses the existing retrying `pushWalletPassUpdate` worker. The card's existing booking action opens the booking page; the notification field contains readable text rather than an internal cycle identifier. Apple controls alert presentation.
+
+Release scope: new scheduled function plus updated pass-serving functions (`downloadWalletPass`, `walletPassWebService`, `adminWalletCard`). No Hosting update needed. All four functions are ACTIVE and the daily scheduler is ENABLED; production source bytes and existing function configuration verified. The isolated five-file commit passes 48 Wallet/visit tests. The concurrent signing-identity guard and current artwork were preserved in the deployment. No reminder has been sent yet: the verified Matias Olivera admin account currently has no registered device for its replacement MexiCard. Manual test awaits installation. Audit: `/tmp/mexicard-frequency-release/`.

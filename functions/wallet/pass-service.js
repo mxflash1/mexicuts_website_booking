@@ -8,6 +8,8 @@ const { buildStoreCardModel } = require('./pass-model');
 const { createActionToken, deriveAuthenticationToken } = require('./security');
 const { getOrCreatePassIdentity, markPassDownloaded } = require('./repository');
 
+const { REMINDER_MESSAGE, frequencyReminderPlan } = require('./frequency-reminders');
+
 const ASSET_DIR = path.join(__dirname, 'assets');
 
 function requiredConfiguration(environment = process.env) {
@@ -74,7 +76,12 @@ function buildNotificationState(passIdentity, bookingState) {
   if (type.startsWith('booking-rejected:')) return { value: 'Your booking request was declined. Please choose another appointment.', changeMessage: '%@' };
   if (type.startsWith('booking-pending:')) return { value: 'Awaiting approval' };
   if (type.startsWith('frequency:')) {
-    return { value: type, changeMessage: "Looks like it's about time for your next cut." };
+    if (bookingState.nextAppointment) return { value: 'Current' };
+    const due = new Date(passIdentity.frequencyReminderDueAt || type.slice('frequency:'.length));
+    const dueLabel = Number.isNaN(due.getTime()) ? '' : new Intl.DateTimeFormat('en-AU', {
+      timeZone: 'Australia/Brisbane', day: 'numeric', month: 'long', year: 'numeric'
+    }).format(due);
+    return { value: `${REMINDER_MESSAGE}${dueLabel ? ` Due from ${dueLabel}.` : ''}`, changeMessage: REMINDER_MESSAGE };
   }
   return { value: 'Current' };
 }
@@ -93,7 +100,11 @@ async function loadClientPassContext(db, admin, clientId, environment = process.
     authenticationToken
   });
   const actions = buildActions({ clientId, bookingState, configuration });
-  const notificationState = buildNotificationState(passIdentity, bookingState);
+  const reminderPlan = String(passIdentity.lastNotificationType || '').startsWith('frequency:')
+    ? frequencyReminderPlan(bookings) : null;
+  const staleFrequencyReminder = String(passIdentity.lastNotificationType || '').startsWith('frequency:') &&
+    reminderPlan?.cycle !== passIdentity.lastNotificationType;
+  const notificationState = staleFrequencyReminder ? null : buildNotificationState(passIdentity, bookingState);
   return {
     client: { id: clientId, ...clientSnapshot.data() },
     bookingState,
