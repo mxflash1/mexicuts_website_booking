@@ -66,7 +66,7 @@ test('first personal message updates an existing change-message field',()=>{
 });
 
 
-test('MexiCard has one appointment alert field before and after the first booking', () => {
+test('MexiCard keeps status-only updates silent before and after booking', () => {
  const empty={kind:'no-upcoming',completedAppointments:[]};
  const upcoming=deriveBookingState([{id:'b1',timeSlot:'2026-12-13 12:30 PM',status:'approved'}],new Date('2026-12-09T00:00:00Z'));
  for(const bookingState of [empty,upcoming]) {
@@ -75,7 +75,8 @@ test('MexiCard has one appointment alert field before and after the first bookin
   assert.equal(model.backgroundColor,'rgb(0, 0, 0)');
   const front=[...model.storeCard.primaryFields,...model.storeCard.secondaryFields];
   assert.equal(front.some(field=>field.changeMessage),false);
-  assert.equal(model.storeCard.backFields.find(field=>field.key==='notification-state').changeMessage,'%@');
+  assert.equal(model.organizationName,'MexiCard');
+  assert.equal(model.storeCard.backFields.find(field=>field.key==='notification-state').changeMessage,undefined);
  }
 });
 

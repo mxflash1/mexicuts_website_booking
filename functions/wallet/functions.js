@@ -7,6 +7,7 @@ const { onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/
 const { walletEnabled, hasPushRegistration, setEnrollment, queuePersonalMessage } = require('./enrollment');
 const { pushPassUpdate } = require('./push-service');
 const { generateSignedPass } = require('./pass-service');
+const { bookingChangeType } = require('./booking-change');
 const {
   findPassBySerial,
   isAuthorizedPass,
@@ -222,11 +223,9 @@ const syncWalletBooking = onDocumentWritten({
 }, async event => {
   const before = event.data.before.data();
   const after = event.data.after.data();
-  if (before && after && ['userId', 'timeSlot', 'status', 'service', 'price', 'barber'].every(key => before[key] === after[key])) return;
+  const type = bookingChangeType(before, after);
+  if (!type) return;
   const bookingId = event.params.bookingId;
-  let type = !after ? 'booking-cancelled' : after.status === 'rejected' ? 'booking-rejected'
-    : before?.timeSlot && before.timeSlot !== after.timeSlot ? 'booking-rescheduled'
-    : (after.status || 'approved') === 'approved' ? 'booking-confirmation' : 'booking-pending';
   for (const clientId of new Set([before?.userId, after?.userId].filter(Boolean))) {
     if (await walletEnabled(admin.firestore(), clientId)) await markPassUpdated(admin.firestore(), admin, clientId, { bookingId, notificationType: `${type}:${bookingId}` });
   }

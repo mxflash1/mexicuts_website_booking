@@ -60,8 +60,8 @@ function buildStoreCardModel({
       key: 'notification-state',
       label: 'Pass status',
       value: notificationState ? notificationState.value : 'Current',
-      // Keep the alert template present before the first booking update.
-      changeMessage: notificationState?.changeMessage || '%@'
+      // Status-only updates must not produce generic Current/awaiting alerts.
+      ...(notificationState?.changeMessage ? { changeMessage: notificationState.changeMessage } : {})
     }
   ];
 
@@ -70,7 +70,7 @@ function buildStoreCardModel({
     passTypeIdentifier: passIdentity.passTypeIdentifier,
     serialNumber: passIdentity.serialNumber,
     teamIdentifier: configuration.teamIdentifier,
-    organizationName: 'Mexi Cuts',
+    organizationName: 'MexiCard',
     description: 'MexiCard',
     foregroundColor: 'rgb(248, 244, 235)',
     backgroundColor: 'rgb(0, 0, 0)',

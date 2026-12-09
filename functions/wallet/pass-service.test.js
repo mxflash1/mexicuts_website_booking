@@ -30,3 +30,11 @@ test('confirmation includes the full Brisbane date and time', () => {
  assert.match(notice.value,/^Booking confirmed for Sunday,? 13 December at 12:30 pm\.$/);
  assert.equal(notice.changeMessage,'%@');
 });
+
+
+test('pending and fallback statuses have no alert message', () => {
+ for(const type of ['booking-pending:b1','unknown:b1','booking-confirmation:missing']) {
+  const state=buildNotificationState({lastNotificationType:type},{});
+  assert.equal(state.changeMessage,undefined);
+ }
+});

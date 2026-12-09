@@ -72,6 +72,7 @@ function buildNotificationState(passIdentity, bookingState) {
   }
   if (type.startsWith('booking-cancelled:')) return { value: 'An appointment was cancelled. Check your current card for your next visit.', changeMessage: '%@' };
   if (type.startsWith('booking-rejected:')) return { value: 'Your booking request was declined. Please choose another appointment.', changeMessage: '%@' };
+  if (type.startsWith('booking-pending:')) return { value: 'Awaiting approval' };
   if (type.startsWith('frequency:')) {
     return { value: type, changeMessage: "Looks like it's about time for your next cut." };
   }
