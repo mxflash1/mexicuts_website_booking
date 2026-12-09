@@ -16,12 +16,13 @@ class AuthManager {
     
     // Listen for auth state changes
     this.auth.onAuthStateChanged((user) => {
+      window.dispatchEvent(new CustomEvent('mexicuts:auth-changed', { detail: user }));
       this.handleAuthStateChange(user);
     });
   }
 
   // Convert phone number to email format for Firebase Auth
-  // Example: "0402098123" becomes "0402098123@mexicuts.local"
+  // Example: an Australian mobile number becomes "digits@mexicuts.local"
   phoneToEmail(phone) {
     // Clean phone number (remove spaces, dashes, etc)
     const cleanPhone = phone.replace(/\D/g, '');
@@ -212,6 +213,38 @@ class AuthManager {
   }
 
   // Log out user
+  // Delete the current user's account.
+  // Removes the Firestore user document and the Firebase Auth account.
+  // Their past bookings are kept for admin records but unlinked (userId removed).
+  async deleteAccount() {
+    try {
+      const firebaseUser = this.auth.currentUser;
+      if (!firebaseUser) throw new Error('No user is currently signed in.');
+
+      const uid = firebaseUser.uid;
+
+      // Unlink bookings (remove userId field so they become anonymous records)
+      const bookingsSnap = await this.db.collection('bookings').where('userId', '==', uid).get();
+      const batch = this.db.batch();
+      bookingsSnap.forEach(doc => {
+        batch.update(doc.ref, { userId: firebase.firestore.FieldValue.delete() });
+      });
+
+      // Delete the user document from Firestore
+      batch.delete(this.db.collection('users').doc(uid));
+      await batch.commit();
+
+      // Delete the Firebase Auth account last
+      await firebaseUser.delete();
+
+      console.log('✅ Account deleted for uid:', uid);
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Delete account error:', error);
+      return { success: false, error: error.message };
+    }
+  }
+
   async logout() {
     try {
       await this.auth.signOut();
@@ -283,6 +316,9 @@ class AuthManager {
 
   // Update UI based on login state
   updateUI(isLoggedIn) {
+    window.dispatchEvent(new CustomEvent('mexicuts:auth-ready', {
+      detail: isLoggedIn ? this.currentUser : null
+    }));
     const loginBtn = document.getElementById('loginBtn');
     const signupBtn = document.getElementById('signupBtn');
     const userAccountDropdown = document.getElementById('userAccountDropdown');
@@ -415,4 +451,3 @@ function formatPhoneNumber(phone) {
 
 // Export for use in other files
 window.AuthManager = AuthManager;
-

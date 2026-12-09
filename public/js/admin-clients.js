@@ -2,6 +2,13 @@
 console.log('👥 Admin-clients.js loaded');
 
 let allClients = [];
+let clientDetailsRequest = 0;
+let clientEditRequest = 0;
+function clientLoadingModal(id, closeFunction, message) {
+  document.getElementById(id)?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div id="${id}" class="modal" style="display:block" role="dialog" aria-modal="true" aria-label="${message}"><div class="modal-content"><button type="button" class="btn btn-ghost" onclick="${closeFunction}()">Close</button><div class="loading-state" role="status"><span class="loading-state__spinner" aria-hidden="true"></span>${message}</div></div></div>`);
+}
+
 
 // Load clients from Firestore
 async function loadClients() {
@@ -13,9 +20,7 @@ async function loadClients() {
   if (!window.db) {
     console.error('Database not initialized yet');
     clientsList.innerHTML = `
-      <p style="text-align: center; color: #f44336;">
-        ⚠️ Database not ready. Retrying...
-      </p>
+      <div class="loading-state"><span class="loading-state__spinner" aria-hidden="true"></span> Connecting…</div>
     `;
     // Retry after 1 second
     setTimeout(loadClients, 1000);
@@ -24,8 +29,11 @@ async function loadClients() {
 
   try {
     console.log('📋 Loading clients from Firestore...');
+    if (AdminActions.hasPending('client:')) return;
+    const loadVersion = AdminActions.version('clients');
     const usersSnapshot = await window.db.collection('users').get();
     
+    if (loadVersion !== AdminActions.version('clients')) return;
     allClients = [];
     usersSnapshot.forEach(doc => {
       allClients.push({
@@ -59,11 +67,17 @@ async function loadClients() {
   } catch (error) {
     console.error('Error loading clients:', error);
     clientsList.innerHTML = `
-      <p style="text-align: center; color: #f44336;">
-        ❌ Error loading clients. Please refresh.
-      </p>
+      <div class="empty-state">
+        <svg class="empty-state__icon"><use href="#i-info"/></svg>
+        <div class="empty-state__title">Couldn't load clients</div>
+        <div class="empty-state__hint">Please refresh and try again.</div>
+      </div>
     `;
   }
+}
+
+function escapeAttr(s) {
+  return String(s == null ? '' : s).replace(/'/g, "\\'").replace(/"/g, '&quot;');
 }
 
 // Display clients in the list
@@ -72,63 +86,59 @@ function displayClients(clients) {
 
   if (clients.length === 0) {
     clientsList.innerHTML = `
-      <p style="text-align: center; color: #999; padding: 40px;">
-        No registered clients yet
-      </p>
+      <div class="empty-state">
+        <svg class="empty-state__icon"><use href="#i-users"/></svg>
+        <div class="empty-state__title">No registered clients yet</div>
+        <div class="empty-state__hint">Bookings will appear here once customers create accounts.</div>
+      </div>
     `;
     return;
   }
 
   let html = '';
   clients.forEach(client => {
-    const joinDate = client.createdAt ? 
-      client.createdAt.toDate().toLocaleDateString('en-AU', { 
-        year: 'numeric', 
-        month: 'short', 
-        day: 'numeric' 
-      }) : 
-      'Unknown';
+    const joinDate = client.createdAt
+      ? client.createdAt.toDate().toLocaleDateString('en-AU', { year:'numeric', month:'short', day:'numeric' })
+      : 'Unknown';
 
-    const isNew = client.createdAt && 
-      (new Date() - client.createdAt.toDate()) < (7 * 24 * 60 * 60 * 1000);
-
+    const isNew = client.createdAt && (new Date() - client.createdAt.toDate()) < (7 * 24 * 60 * 60 * 1000);
     const status = client.accountStatus || 'approved';
-    const statusColor = status === 'approved' ? '#4CAF50' :
-                        status === 'rejected' ? '#f44336' : '#FFC107';
+    const badgeClass = status === 'approved' ? 'badge--success'
+                     : status === 'rejected' ? 'badge--danger'
+                     : 'badge--warning';
+
+    const safeId = escapeAttr(client.id);
+    const safeName = escapeAttr(client.name || 'Unknown');
 
     html += `
-      <div class="client-card">
-        <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 10px;">
-          <h4>${client.name || 'Unknown'} ${isNew ? '<span style="background: #006847; color: white; font-size: 10px; padding: 2px 8px; border-radius: 12px; margin-left: 8px;">NEW</span>' : ''}</h4>
-          <div style="display: flex; gap: 8px;">
-            <span style="align-self:center; padding:3px 8px; border-radius:999px; border:1px solid ${statusColor}; color:${statusColor}; font-size:11px; font-weight:bold;">
-              ${status.toUpperCase()}
-            </span>
-            <button onclick="editClient('${client.id}')" 
-                    style="background: #006847; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px;">
-              ✏️ Edit
-            </button>
-          <button onclick="viewClientDetails('${client.id}')" 
-                  style="background: #555; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px;">
-              👁️ View
-            </button>
-            <button onclick="approveClient('${client.id}')" 
-                    style="background: #4CAF50; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px;">
-              ✅ Approve
-            </button>
-            <button onclick="rejectClient('${client.id}')" 
-                    style="background: #f44336; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px;">
-              ❌ Reject
-            </button>
-            <button onclick="deleteClient('${client.id}', '${client.name || 'Unknown'}')" 
-                    style="background: #CE1126; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px;">
-              🗑️ Delete
-            </button>
+      <div class="list-card" data-client-id="${safeId}">
+        <div class="list-card__row">
+          <div style="flex:1; min-width:0;">
+            <div class="list-card__title">
+              ${(client.name || 'Unknown').replace(/</g,'&lt;')}
+              ${isNew ? '<span class="badge badge--brand">New</span>' : ''}
+              <span class="badge ${badgeClass}" data-client-status>${status}</span>
+            </div>
+            <div class="list-card__meta">
+              <div class="list-card__meta-row">
+                <svg><use href="#i-phone"/></svg>${client.phone || 'No phone'}
+              </div>
+              <div class="list-card__meta-row">
+                <svg><use href="#i-calendar"/></svg>Joined ${joinDate}
+              </div>
+              <div class="list-card__meta-row">
+                <svg><use href="#i-list"/></svg>${client.bookingCount || 0} booking${(client.bookingCount || 0) === 1 ? '' : 's'}
+              </div>
+            </div>
           </div>
         </div>
-        <div class="client-info">📱 ${client.phone || 'No phone'}</div>
-        <div class="client-info">📅 Joined: ${joinDate}</div>
-        <div class="client-info">📋 Bookings: ${client.bookingCount || 0}</div>
+        <div class="list-card__actions">
+          <button class="btn btn-quiet btn-sm" type="button" onclick="viewClientDetails('${safeId}')">View</button>
+          <button class="btn btn-ghost btn-sm" type="button" onclick="editClient('${safeId}')">Edit</button>
+          ${`<button ${status === 'approved' ? 'hidden style="display:none"' : ''} class="btn btn-success btn-sm" type="button" onclick="approveClient('${safeId}')">Approve</button>`}
+          ${`<button ${status === 'rejected' ? 'hidden style="display:none"' : ''} class="btn btn-quiet btn-sm" type="button" onclick="rejectClient('${safeId}')">Reject</button>`}
+          <button class="btn btn-danger btn-sm" type="button" onclick="deleteClient('${safeId}', '${safeName}')">Delete</button>
+        </div>
       </div>
     `;
   });
@@ -161,27 +171,34 @@ function setupClientSearch() {
 
 // View client details
 async function viewClientDetails(clientId) {
+  const request = ++clientDetailsRequest;
+  clientLoadingModal('clientDetailsModal', 'closeClientModal', 'Loading client details…');
   try {
     // Get client data
     const clientDoc = await window.db.collection('users').doc(clientId).get();
     if (!clientDoc.exists) {
-      alert('Client not found');
-      return;
+      throw new Error('Client not found');
     }
 
     const client = clientDoc.data();
 
-    // Get client's bookings
-    const bookingsSnapshot = await window.db.collection('bookings')
-      .where('userId', '==', clientId)
-      .get();
+    // Query by both userId AND phone to catch all bookings for this person
+    // (covers logged-in bookings, legacy bookings, and same-phone guest bookings).
+    const [byUserId, byPhone] = await Promise.all([
+      window.db.collection('bookings').where('userId', '==', clientId).get(),
+      client.phone
+        ? window.db.collection('bookings').where('phone', '==', client.phone).get()
+        : Promise.resolve({ docs: [] })
+    ]);
 
+    // Merge and deduplicate by document ID
+    const seen = new Set();
     const bookings = [];
-    bookingsSnapshot.forEach(doc => {
-      bookings.push({
-        id: doc.id,
-        ...doc.data()
-      });
+    [...byUserId.docs, ...byPhone.docs].forEach(doc => {
+      if (!seen.has(doc.id)) {
+        seen.add(doc.id);
+        bookings.push({ id: doc.id, ...doc.data() });
+      }
     });
 
     // Sort bookings by date
@@ -189,12 +206,25 @@ async function viewClientDetails(clientId) {
       return new Date(b.timeSlot) - new Date(a.timeSlot);
     });
 
+    // Sync stored bookingCount to match live query so the card stays accurate
+    if ((client.bookingCount || 0) !== bookings.length) {
+      window.db.collection('users').doc(clientId).update({ bookingCount: bookings.length })
+        .catch(err => console.warn('Could not sync bookingCount:', err));
+      // Also update the local cache so the card reflects it immediately
+      const cached = allClients.find(c => c.id === clientId);
+      if (cached) cached.bookingCount = bookings.length;
+    }
+
     // Show modal with details
-    showClientModal(client, bookings);
+    if (request === clientDetailsRequest) showClientModal(client, bookings);
 
   } catch (error) {
     console.error('Error loading client details:', error);
-    alert('Error loading client details');
+    if (request === clientDetailsRequest) {
+      const panel = document.querySelector('#clientDetailsModal .modal-content');
+      panel?.querySelector('.loading-state')?.remove();
+      AdminActions.status(panel, 'Could not load client details. Close and try again.', true);
+    }
   }
 }
 
@@ -222,103 +252,79 @@ function showClientModal(client, bookings) {
   // Sort past bookings (most recent first)
   pastBookings.sort((a, b) => new Date(b.timeSlot) - new Date(a.timeSlot));
 
-  // Format booking display (matching main website style)
+  // Format a single booking row
   function formatBooking(booking) {
     const [datePart, timePart, ampm] = booking.timeSlot.split(' ');
     const [year, month, day] = datePart.split('-');
     const bookingDate = new Date(year, month - 1, day);
-    
-    const dateStr = bookingDate.toLocaleDateString('en-AU', { 
-      weekday: 'long', 
-      year: 'numeric', 
-      month: 'long', 
-      day: 'numeric' 
+
+    const dateStr = bookingDate.toLocaleDateString('en-AU', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
     });
 
+    const service = booking.service
+      ? `${booking.service}${booking.price ? ` · $${booking.price}` : ''}`
+      : 'Haircut · $20';
+
     return `
-      <div style="background: #1a3a1a; border: 2px solid #006847; border-radius: 12px; padding: 20px; margin-bottom: 15px;">
-        <div style="color: #CE1126; font-weight: bold; font-size: 16px; margin-bottom: 10px;">
-          📅 ${dateStr}
+      <div class="list-card">
+        <div class="list-card__title">${dateStr}</div>
+        <div class="list-card__meta">
+          <div class="list-card__meta-row"><svg><use href="#i-clock"/></svg>${timePart} ${ampm}</div>
+          <div class="list-card__meta-row"><svg><use href="#i-scissors"/></svg>${service}</div>
+          <div class="list-card__meta-row text-tertiary">Peregian Springs, Sunshine Coast</div>
+          ${booking.notes ? `<div class="list-card__meta-row text-tertiary">"${(booking.notes || '').replace(/</g,'&lt;')}"</div>` : ''}
         </div>
-        <div style="color: white; font-size: 18px; font-weight: bold; margin-bottom: 12px;">
-          🕐 ${timePart} ${ampm}
-        </div>
-        <div style="background: #0a0a0a; padding: 12px; border-radius: 8px; margin-bottom: 10px;">
-          <div style="color: #ccc; font-size: 14px; margin-bottom: 5px;">
-            <strong style="color: #006847;">Service:</strong> Haircut ($20)
-          </div>
-          <div style="color: #ccc; font-size: 14px;">
-            <strong style="color: #006847;">Location:</strong> Peregian Springs, Sunshine Coast
-          </div>
-        </div>
-        ${booking.notes ? `
-          <div style="background: #2a2a2a; padding: 10px; border-radius: 6px; border-left: 3px solid #006847;">
-            <div style="color: #999; font-size: 12px; margin-bottom: 3px;">Notes:</div>
-            <div style="color: #ccc; font-size: 13px;">${booking.notes}</div>
-          </div>
-        ` : ''}
       </div>
     `;
   }
 
+  const joined = client.createdAt
+    ? client.createdAt.toDate().toLocaleDateString('en-AU', { year:'numeric', month:'short', day:'numeric' })
+    : 'Unknown';
+
   const modalHTML = `
-    <div id="clientDetailsModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 2000; overflow-y: auto; padding: 20px;">
-      <div style="background: #1a1a1a; border: 3px solid #CE1126; border-radius: 12px; padding: 30px; max-width: 800px; margin: 0 auto;">
-        
-        <!-- Header -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px;">
-          <h2 style="color: #CE1126; margin: 0; font-size: 28px;">👤 ${client.name || 'Client'}</h2>
-          <button onclick="closeClientModal()" style="background: #CE1126; border: none; color: white; font-size: 24px; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;">&times;</button>
-        </div>
-
-        <!-- Client Info Summary -->
-        <div style="background: #2a2a2a; padding: 20px; border-radius: 12px; margin-bottom: 30px; border-left: 4px solid #006847;">
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
-            <div>
-              <div style="color: #999; font-size: 13px; margin-bottom: 5px;">📱 Phone</div>
-              <div style="color: white; font-size: 16px; font-weight: bold;">${client.phone || 'N/A'}</div>
-          </div>
-            <div>
-              <div style="color: #999; font-size: 13px; margin-bottom: 5px;">📅 Joined</div>
-              <div style="color: white; font-size: 16px; font-weight: bold;">${client.createdAt ? client.createdAt.toDate().toLocaleDateString('en-AU', { year: 'numeric', month: 'short', day: 'numeric' }) : 'Unknown'}</div>
-          </div>
-          <div>
-              <div style="color: #999; font-size: 13px; margin-bottom: 5px;">📋 Total Bookings</div>
-              <div style="color: #4CAF50; font-size: 20px; font-weight: bold;">${bookings.length}</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Upcoming Appointments Section -->
-        ${upcomingBookings.length > 0 ? `
-          <div style="margin-bottom: 30px;">
-            <h3 style="color: #006847; margin-bottom: 20px; font-size: 22px; display: flex; align-items: center; gap: 10px;">
-              📅 Upcoming Appointments
-              <span style="background: #006847; color: white; font-size: 14px; padding: 2px 10px; border-radius: 12px;">${upcomingBookings.length}</span>
-            </h3>
-            ${upcomingBookings.map(booking => formatBooking(booking)).join('')}
-              </div>
-        ` : ''}
-
-        <!-- Past Appointments Section -->
-        <div>
-          <h3 style="color: #CE1126; margin-bottom: 20px; font-size: 22px; display: flex; align-items: center; gap: 10px;">
-            📜 Past Appointments
-            <span style="background: #CE1126; color: white; font-size: 14px; padding: 2px 10px; border-radius: 12px;">${pastBookings.length}</span>
+    <div id="clientDetailsModal" class="modal" style="display:block;" role="dialog" aria-modal="true">
+      <div class="modal-content" style="max-width: 720px;">
+        <div class="modal__head">
+          <h3 class="modal__title">
+            <svg><use href="#i-users"/></svg>
+            ${(client.name || 'Client').replace(/</g,'&lt;')}
           </h3>
-          ${pastBookings.length === 0 ? 
-            '<p style="text-align: center; color: #999; padding: 40px; background: #2a2a2a; border-radius: 8px;">No past appointments yet</p>' :
-            pastBookings.map(booking => formatBooking(booking)).join('')
-          }
-        </div>
-
-        <!-- Close Button -->
-        <div style="margin-top: 30px; text-align: center;">
-          <button onclick="closeClientModal()" style="background: #CE1126; color: white; border: none; padding: 14px 32px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 16px;">
-            ✖️ Close
+          <button type="button" class="modal__close" aria-label="Close" onclick="closeClientModal()">
+            <svg><use href="#i-x"/></svg>
           </button>
         </div>
 
+        <div class="stats-grid" style="margin-bottom: var(--space-5);">
+          <div class="stat-card">
+            <svg class="stat-card__icon"><use href="#i-phone"/></svg>
+            <div class="stat-number" style="font-size: var(--text-md);">${client.phone || 'N/A'}</div>
+            <div class="stat-label">Phone</div>
+          </div>
+          <div class="stat-card">
+            <svg class="stat-card__icon"><use href="#i-calendar"/></svg>
+            <div class="stat-number" style="font-size: var(--text-md);">${joined}</div>
+            <div class="stat-label">Joined</div>
+          </div>
+          <div class="stat-card">
+            <svg class="stat-card__icon"><use href="#i-list"/></svg>
+            <div class="stat-number">${bookings.length}</div>
+            <div class="stat-label">Total bookings</div>
+          </div>
+        </div>
+
+        ${upcomingBookings.length > 0 ? `
+          <div class="section-heading"><svg class="icon-leading"><use href="#i-calendar"/></svg> Upcoming · ${upcomingBookings.length}</div>
+          ${upcomingBookings.map(formatBooking).join('')}
+        ` : ''}
+
+        <div class="section-heading" style="margin-top: var(--space-5);"><svg class="icon-leading"><use href="#i-clock"/></svg> Past · ${pastBookings.length}</div>
+        ${pastBookings.length === 0
+          ? `<div class="empty-state"><div class="empty-state__hint">No past appointments yet.</div></div>`
+          : pastBookings.map(formatBooking).join('')}
+
+        <button type="button" class="btn btn-block" style="margin-top: var(--space-5);" onclick="closeClientModal()">Close</button>
       </div>
     </div>
   `;
@@ -355,6 +361,7 @@ function parseBookingDate(timeSlot) {
 
 // Close client modal
 function closeClientModal() {
+  clientDetailsRequest++;
   const modal = document.getElementById('clientDetailsModal');
   if (modal) {
     modal.remove();
@@ -386,16 +393,22 @@ async function loadPendingClients() {
   const container = document.getElementById('pendingClientsList');
   if (!container || !window.db) return;
 
+  if (AdminActions.hasPending('client:')) return;
+  const loadVersion = AdminActions.version('clients');
+  if (!container.querySelector('[data-client-id]')) AdminActions.loading(container, 'Loading pending clients…');
   try {
     const snapshot = await window.db.collection('users')
       .where('accountStatus', '==', 'pending')
       .get();
 
+    if (loadVersion !== AdminActions.version('clients')) return;
     if (snapshot.empty) {
       container.innerHTML = `
-        <p style="text-align:center; color:#999; padding:10px;">
-          No pending clients right now.
-        </p>
+        <div class="empty-state">
+          <svg class="empty-state__icon"><use href="#i-check"/></svg>
+          <div class="empty-state__title">All caught up</div>
+          <div class="empty-state__hint">No pending clients right now.</div>
+        </div>
       `;
       return;
     }
@@ -403,35 +416,31 @@ async function loadPendingClients() {
     let html = '';
     snapshot.forEach(doc => {
       const client = { id: doc.id, ...doc.data() };
-      const joinDate = client.createdAt ?
-        client.createdAt.toDate().toLocaleDateString('en-AU', {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric'
-        }) :
-        'Unknown';
+      const joinDate = client.createdAt
+        ? client.createdAt.toDate().toLocaleDateString('en-AU', { year:'numeric', month:'short', day:'numeric' })
+        : 'Unknown';
+      const safeId = escapeAttr(client.id);
+      const safeName = escapeAttr(client.name || 'Unknown');
 
       html += `
-        <div class="client-card">
-          <div style="display:flex; justify-content:space-between; align-items:start; margin-bottom:10px;">
-            <h4>${client.name || 'Unknown'}</h4>
-            <div style="display:flex; gap:6px;">
-              <button onclick="approveClient('${client.id}')" 
-                      style="background:#4CAF50; color:white; border:none; padding:4px 8px; border-radius:6px; font-size:11px; cursor:pointer;">
-                ✅ Approve
-              </button>
-              <button onclick="rejectClient('${client.id}')" 
-                      style="background:#f0ad4e; color:white; border:none; padding:4px 8px; border-radius:6px; font-size:11px; cursor:pointer;">
-                ❌ Reject
-              </button>
-              <button onclick="deleteClient('${client.id}', '${client.name || 'Unknown'}')" 
-                      style="background:#CE1126; color:white; border:none; padding:4px 8px; border-radius:6px; font-size:11px; cursor:pointer;">
-                🗑️ Delete
-              </button>
+        <div class="list-card list-card--warning" data-client-id="${safeId}">
+          <div class="list-card__row">
+            <div style="flex:1; min-width:0;">
+              <div class="list-card__title">
+                ${(client.name || 'Unknown').replace(/</g,'&lt;')}
+                <span class="badge badge--warning">Pending</span>
+              </div>
+              <div class="list-card__meta">
+                <div class="list-card__meta-row"><svg><use href="#i-phone"/></svg>${client.phone || 'No phone'}</div>
+                <div class="list-card__meta-row"><svg><use href="#i-calendar"/></svg>Joined ${joinDate}</div>
+              </div>
             </div>
           </div>
-          <div class="client-info">📱 ${client.phone || 'No phone'}</div>
-          <div class="client-info">📅 Joined: ${joinDate}</div>
+          <div class="list-card__actions">
+            <button class="btn btn-success btn-sm" type="button" onclick="approveClient('${safeId}')">Approve</button>
+            <button class="btn btn-quiet btn-sm" type="button" onclick="rejectClient('${safeId}')">Reject</button>
+            <button class="btn btn-danger btn-sm" type="button" onclick="deleteClient('${safeId}', '${safeName}')">Delete</button>
+          </div>
         </div>
       `;
     });
@@ -440,71 +449,64 @@ async function loadPendingClients() {
   } catch (error) {
     console.error('Error loading pending clients:', error);
     container.innerHTML = `
-      <p style="text-align:center; color:#f44336; padding:10px;">
-        Error loading pending clients.
-      </p>
+      <div class="empty-state">
+        <svg class="empty-state__icon"><use href="#i-info"/></svg>
+        <div class="empty-state__title">Couldn't load pending clients</div>
+      </div>
     `;
   }
 }
 
 // Edit client function
 async function editClient(clientId) {
+  const request = ++clientEditRequest;
+  clientLoadingModal('editClientModal', 'closeEditClientModal', 'Loading client editor…');
   try {
     // Get client data
     const clientDoc = await window.db.collection('users').doc(clientId).get();
     if (!clientDoc.exists) {
-      alert('Client not found');
-      return;
+      throw new Error('Client not found');
     }
 
+    if (request !== clientEditRequest) return;
     const client = clientDoc.data();
 
     // Show edit modal
+    const safeName = (client.name || '').replace(/"/g, '&quot;');
+    const safePhone = (client.phone || '').replace(/"/g, '&quot;');
     const modalHTML = `
-      <div id="editClientModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 2000; display: flex; justify-content: center; align-items: center; padding: 20px;">
-        <div style="background: #2a2a2a; border: 2px solid #006847; border-radius: 12px; padding: 30px; max-width: 500px; width: 100%;">
-          
-          <!-- Header -->
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-            <h3 style="color: #006847; margin: 0;">✏️ Edit Client</h3>
-            <button onclick="closeEditClientModal()" style="background: none; border: none; color: #ccc; font-size: 28px; cursor: pointer;">&times;</button>
+      <div id="editClientModal" class="modal" style="display:block;" role="dialog" aria-modal="true">
+        <div class="modal-content">
+          <div class="modal__head">
+            <h3 class="modal__title">
+              <svg><use href="#i-edit"/></svg>
+              Edit client
+            </h3>
+            <button type="button" class="modal__close" aria-label="Close" onclick="closeEditClientModal()">
+              <svg><use href="#i-x"/></svg>
+            </button>
           </div>
 
-          <!-- Edit Form -->
-          <form id="editClientForm" style="display: flex; flex-direction: column; gap: 15px;">
-            <div>
-              <label style="display: block; color: #ccc; margin-bottom: 5px; font-size: 14px;">Name:</label>
-              <input type="text" id="editClientName" value="${client.name || ''}" required
-                     style="width: 100%; padding: 12px; border: 1px solid #555; border-radius: 6px; background: #1a1a1a; color: white; font-size: 16px; box-sizing: border-box;">
-            </div>
-            
-            <div>
-              <label style="display: block; color: #ccc; margin-bottom: 5px; font-size: 14px;">Phone:</label>
-              <input type="tel" id="editClientPhone" value="${client.phone || ''}" required
-                     style="width: 100%; padding: 12px; border: 1px solid #555; border-radius: 6px; background: #1a1a1a; color: white; font-size: 16px; box-sizing: border-box;">
+          <form id="editClientForm" class="modal__form">
+            <div class="field">
+              <label for="editClientName" class="field__label">Name</label>
+              <input type="text" id="editClientName" class="input" value="${safeName}" required>
             </div>
 
-            <div style="background: #1a1a1a; padding: 15px; border-radius: 8px; margin-top: 10px;">
-              <div style="color: #999; font-size: 13px; margin-bottom: 8px;">
-                <strong style="color: #CE1126;">⚠️ Note:</strong>
-              </div>
-              <div style="color: #ccc; font-size: 13px;">
-                • Changing the phone number won't update their login credentials<br>
-                • User will still log in with their original phone number<br>
-                • This only updates the display information
-              </div>
+            <div class="field">
+              <label for="editClientPhone" class="field__label">Phone</label>
+              <input type="tel" id="editClientPhone" class="input" inputmode="tel" autocomplete="tel" value="${safePhone}" required>
+              <span class="field__hint">Note: changing this number won't update their login credentials. They'll still sign in with their original phone.</span>
             </div>
 
-            <div style="display: flex; gap: 10px; margin-top: 10px;">
-              <button type="submit" style="flex: 1; background: #006847; color: white; border: none; padding: 14px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 16px;">
-                💾 Save Changes
+            <div class="btn-row">
+              <button type="submit" class="btn btn-secondary">
+                <svg class="btn-icon"><use href="#i-save"/></svg>
+                Save changes
               </button>
-              <button type="button" onclick="closeEditClientModal()" style="flex: 1; background: #666; color: white; border: none; padding: 14px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 16px;">
-                ❌ Cancel
-              </button>
+              <button type="button" class="btn btn-ghost" onclick="closeEditClientModal()">Cancel</button>
             </div>
           </form>
-
         </div>
       </div>
     `;
@@ -529,32 +531,30 @@ async function editClient(clientId) {
         return;
       }
 
-      try {
+      return AdminActions.run('client:' + clientId, [document.getElementById('editClientForm')], 'Saving client…', async () => {
+        AdminActions.invalidate('clients');
         // Update user in Firestore
         await window.db.collection('users').doc(clientId).update({
           name: newName,
           phone: newPhone
         });
 
-        alert('✅ Client updated successfully!');
+        AdminActions.invalidate('clients');
+        AdminActions.notify('Client saved.');
         closeEditClientModal();
-        
-        // Reload clients list
-        loadClients();
-      } catch (error) {
-        console.error('Error updating client:', error);
-        alert('❌ Error updating client: ' + error.message);
-      }
+        setTimeout(() => { loadClients(); loadPendingClients(); }, 0);
+      });
     });
 
   } catch (error) {
     console.error('Error loading client for edit:', error);
-    alert('Error loading client details');
+    if (request === clientEditRequest) { const panel = document.querySelector('#editClientModal .modal-content'); panel?.querySelector('.loading-state')?.remove(); AdminActions.status(panel, 'Could not load client editor. Close and try again.', true); }
   }
 }
 
 // Close edit client modal
 function closeEditClientModal() {
+  clientEditRequest++;
   const modal = document.getElementById('editClientModal');
   if (modal) {
     modal.remove();
@@ -578,12 +578,13 @@ async function deleteClient(clientId, clientName) {
     return;
   }
 
+  return AdminActions.run('client:' + clientId, AdminActions.rows('data-client-id', clientId), 'Deleting client…', async () => {
+  AdminActions.invalidate('clients');
   try {
     const auth = firebase.auth();
     const currentUser = auth.currentUser;
     if (!currentUser) {
-      alert('❌ You must be logged in as admin to delete clients.');
-      return;
+      throw new Error('You must be logged in as admin to delete clients.');
     }
 
     const idToken = await currentUser.getIdToken(true);
@@ -601,53 +602,50 @@ async function deleteClient(clientId, clientName) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.success) {
       console.error('Error from deleteUserCompletely:', data);
-      alert('❌ Error deleting client: ' + (data.message || 'Unknown error'));
-      return;
+      throw new Error(data.message || 'Could not delete client. Please try again.');
     }
 
-    alert(
-      `✅ Client deleted successfully!\n\n` +
-      `• Unlinked ${data.unlinkedBookings || 0} booking(s)\n` +
-      `• User profile removed\n` +
-      `• Auth account removed\n` +
-      `• Leaderboard entry removed`
-    );
-
-    // Reload clients list
-    loadClients();
+    AdminActions.invalidate('clients');
+    allClients = allClients.filter(client => client.id !== clientId);
+    AdminActions.removeRows('data-client-id', clientId, 'pendingClientsList', 'All caught up');
+    AdminActions.notify('Client deleted.');
+    document.getElementById('totalClientsCount').textContent = allClients.length;
 
   } catch (error) {
     console.error('Error deleting client:', error);
-    alert('❌ Error deleting client: ' + error.message);
+    throw error;
   }
+  });
 }
 
-// Approve / reject client account (status only, no emails)
-async function approveClient(clientId) {
-  try {
-    await window.db.collection('users').doc(clientId).update({
-      accountStatus: 'approved'
+// Update both visible lists without a blocking alert or another collection read.
+async function setClientStatus(clientId, accountStatus) {
+  const rows = AdminActions.rows('data-client-id', clientId);
+  return AdminActions.run('client:' + clientId, rows, accountStatus === 'approved' ? 'Approving client…' : 'Rejecting client…', async () => {
+    AdminActions.invalidate('clients');
+    await window.db.collection('users').doc(clientId).update({ accountStatus });
+    AdminActions.invalidate('clients');
+    const cached = allClients.find(client => client.id === clientId);
+    if (cached) cached.accountStatus = accountStatus;
+    rows.forEach(row => {
+      if (row.closest('#pendingClientsList')) { row.remove(); return; }
+      const badge = row.querySelector('[data-client-status]');
+      if (badge) { badge.textContent = accountStatus; badge.className = 'badge ' + (accountStatus === 'approved' ? 'badge--success' : 'badge--danger'); }
+      // Keep the opposite action available to correct a mistaken decision.
+      row.querySelectorAll('button').forEach(button => {
+        const action = button.getAttribute('onclick') || '';
+        if (action.startsWith('approveClient(')) { button.hidden = accountStatus === 'approved'; button.style.display = button.hidden ? 'none' : ''; }
+        if (action.startsWith('rejectClient(')) { button.hidden = accountStatus === 'rejected'; button.style.display = button.hidden ? 'none' : ''; }
+      });
+      AdminActions.status(row, 'Client ' + accountStatus + '.');
     });
-    alert('✅ Client approved');
-    loadClients();
-  } catch (error) {
-    console.error('Error approving client:', error);
-    alert('❌ Error approving client: ' + error.message);
-  }
+    const pending = document.getElementById('pendingClientsList');
+    if (pending && !pending.querySelector('[data-client-id]')) pending.innerHTML = '<div class="empty-state"><div class="empty-state__title">All caught up</div></div>';
+    AdminActions.notify('Client ' + accountStatus + '.');
+  });
 }
-
-async function rejectClient(clientId) {
-  try {
-    await window.db.collection('users').doc(clientId).update({
-      accountStatus: 'rejected'
-    });
-    alert('✅ Client rejected');
-    loadClients();
-  } catch (error) {
-    console.error('Error rejecting client:', error);
-    alert('❌ Error rejecting client: ' + error.message);
-  }
-}
+const approveClient = clientId => setClientStatus(clientId, 'approved');
+const rejectClient = clientId => setClientStatus(clientId, 'rejected');
 
 // Export functions
 window.viewClientDetails = viewClientDetails;

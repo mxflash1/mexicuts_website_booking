@@ -19,20 +19,17 @@ service cloud.firestore {
     }
     
     // Public-safe booked slots for availability UI (no names/phones).
-    // Written by Cloud Functions; readable by everyone.
+    // Written by Cloud Functions (admin SDK) or directly by admin users.
     match /bookedSlots/{bookingId} {
       allow read: if true;
-      allow write: if false;
+      allow write: if isAdmin();
     }
     
     // Bookings collection (private)
     match /bookings/{bookingId} {
-      // Only signed-in users can create bookings (prevents public spam/writes).
-      allow create: if isSignedIn()
-        && request.resource.data.timeSlot is string
-        && request.resource.data.name is string
-        && request.resource.data.phone is string
-        && request.resource.data.userId == request.auth.uid;
+      // Customer bookings must go through the Cloud Function, where limits and
+      // slot locking are enforced atomically. Admin SDK writes bypass rules.
+      allow create: if isAdmin();
       
       // Users can read their own bookings; admins can read all.
       allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
@@ -41,9 +38,12 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Public leaderboard data (no phone numbers or raw user docs)
+
+    // Legacy collection name retained for the admin leaderboard and scheduled writer.
+    // Only an individual's own rank is readable; the full leaderboard stays admin-only.
     match /leaderboardPublic/{entryId} {
-      allow read: if true;
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == entryId);
+      allow list: if isAdmin();
       allow write: if false;
     }
     
@@ -61,4 +61,3 @@ service cloud.firestore {
     }
   }
 }
-
