@@ -582,7 +582,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const baseUrl = `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net`;
             const smsResp = await fetch(`${baseUrl}/notifyReschedule`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await firebase.auth().currentUser.getIdToken()}` },
               body: JSON.stringify({
                 bookingId,
                 newTimeSlot,
@@ -596,14 +596,14 @@ document.addEventListener("DOMContentLoaded", function () {
               await window.db.collection('bookings').doc(bookingId).update({
                 lastRescheduleSms: firebase.firestore.FieldValue.serverTimestamp()
               });
-              showStatusMessage("✅ Booking updated & reschedule SMS sent!", "success");
+              showStatusMessage(smsResult.channel === 'wallet' ? 'Booking updated. Wallet update queued.' : 'Booking updated. SMS sent.', 'success');
             } else {
               console.warn('Reschedule SMS rejected by server:', smsResult);
-              showStatusMessage(`✅ Booking updated! ⚠️ SMS failed: ${smsResult.message || 'check Twilio logs'}`, "success");
+              showStatusMessage(`✅ Booking updated! ⚠️ Client update failed: ${smsResult.message || 'check Twilio logs'}`, "success");
             }
           } catch (smsErr) {
             console.warn('Reschedule SMS network error (booking still saved):', smsErr);
-            showStatusMessage("✅ Booking updated! ⚠️ SMS could not be sent.", "success");
+            showStatusMessage("✅ Booking updated! ⚠️ Client update could not be sent.", "success");
           }
         } else {
           showStatusMessage("✅ Booking updated successfully!", "success");
@@ -643,7 +643,7 @@ document.addEventListener("DOMContentLoaded", function () {
       showDeleteConfirmation(booking.name, () => deleteBooking(bookingId));
     };
 
-    // ── Resend Reschedule SMS ────────────────────────────────────────────
+    // ── Resend appointment update ────────────────────────────────────────────
     const resendBtn = document.getElementById("resendSmsBtn");
     const lastSmsLabel = document.getElementById("lastSmsSentLabel");
 
@@ -675,7 +675,7 @@ document.addEventListener("DOMContentLoaded", function () {
           const baseUrl = `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net`;
           const resp = await fetch(`${baseUrl}/notifyReschedule`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await firebase.auth().currentUser.getIdToken()}` },
             body: JSON.stringify({
               bookingId,
               newTimeSlot: currentSlot,
@@ -690,16 +690,16 @@ document.addEventListener("DOMContentLoaded", function () {
             const sentNow = firebase.firestore.FieldValue.serverTimestamp();
             await window.db.collection('bookings').doc(bookingId).update({ lastRescheduleSms: sentNow });
             if (lastSmsLabel) lastSmsLabel.textContent = `Last sent: ${new Date().toLocaleString('en-AU')}`;
-            showStatusMessage('✅ Reschedule SMS sent!', 'success');
+            showStatusMessage(result.channel === 'wallet' ? 'Wallet update queued.' : 'Reschedule SMS sent.', 'success');
           } else {
-            showStatusMessage(`❌ SMS failed: ${result.message || 'Unknown error'}`, 'error');
+            showStatusMessage(`❌ Client update failed: ${result.message || 'Unknown error'}`, 'error');
           }
         } catch (err) {
           console.error('Resend SMS error:', err);
-          showStatusMessage('❌ SMS send failed. Check Twilio logs.', 'error');
+          showStatusMessage('❌ Client update failed. Try again.', 'error');
         } finally {
           resendBtn.disabled = false;
-          resendBtn.textContent = '📱 Resend Reschedule SMS';
+          resendBtn.textContent = '📱 Resend appointment update';
         }
       };
     }

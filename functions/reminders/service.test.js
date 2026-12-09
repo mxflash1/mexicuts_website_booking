@@ -6,7 +6,7 @@ const { createReminderService, parseSlot, planFor, relevantChange, messageFor, D
 const booking = { status: 'approved', timeSlot: '2026-10-20 03:30 PM', phone: '0412345678' };
 const appointment = Date.parse('2026-10-20T05:30:00Z');
 
-function setup(initial = booking) {
+function setup(initial = booking, sendNotification) {
   const docs = new Map([['bookings/b1', structuredClone(initial)]]);
   const tasks = [], messages = [], logs = [];
   let clock = appointment - 3 * DAY, version = 0, enqueueError, sendError;
@@ -28,7 +28,7 @@ function setup(initial = booking) {
       return result;
     }
   };
-  const service = createReminderService({ db, now: () => clock, newVersion: () => `version-${++version}`,
+  const service = createReminderService({ db, sendNotification, now: () => clock, newVersion: () => `version-${++version}`,
     queue: { enqueue: async (data, options) => { if (enqueueError) throw enqueueError; tasks.push({ data, options }); } },
     sendSms: async (to, body) => { if (sendError) throw sendError; messages.push({ to, body }); return { sid: 'SM-test' }; },
     log: { info: (...args) => logs.push(args), error: (...args) => logs.push(args) }
@@ -129,4 +129,17 @@ test('definitive throttling retries; ambiguous provider failures require review 
 test('message uses the actual appointment date, even for late approval/retries', () => {
   assert.match(messageFor(planFor(booking, appointment - DAY)), /20 Oct at 3:30 pm/);
   assert.doesNotMatch(messageFor(planFor(booking, appointment - DAY)), /tomorrow/);
+});
+
+
+test('wallet reminder receipt is queued once and includes the current booking identity', async () => {
+  const deliveries=[];
+  const h=setup({...booking,userId:'client1'}, async (current,id,to,body) => {
+    deliveries.push({current,id,to,body});return {sid:'wallet:12',channel:'wallet',status:'queued'};
+  });
+  await h.sync('b1');h.setTime(appointment-DAY);
+  await h.dispatch(h.tasks[0].data);await h.dispatch(h.tasks[0].data);
+  assert.equal(deliveries.length,1);assert.equal(deliveries[0].current.userId,'client1');
+  assert.equal(deliveries[0].id,'b1');assert.equal(h.messages.length,0);
+  assert.equal(h.state().channel,'wallet');assert.equal(h.state().deliveryStatus,'queued');
 });

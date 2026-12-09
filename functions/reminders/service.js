@@ -45,7 +45,7 @@ function messageFor(plan) {
 }
 
 // All state is in a server-only collection. Clients cannot forge dispatch state.
-function createReminderService({ db, queue, sendSms, now = Date.now, newVersion = crypto.randomUUID, log = console }) {
+function createReminderService({ db, queue, sendSms, sendNotification, now = Date.now, newVersion = crypto.randomUUID, log = console }) {
   const refs = id => ({ booking: db.collection('bookings').doc(id), state: db.collection('appointmentReminders').doc(id) });
   const nextTask = (state, time, sequence) => ({
     ...state, sequence, taskId: hash(`${state.version}:${sequence}`),
@@ -114,7 +114,7 @@ function createReminderService({ db, queue, sendSms, now = Date.now, newVersion 
       }
       // A durable reservation prevents concurrent/retried deliveries sending twice.
       tx.set(ref.state, { ...state, status: 'sending', startedMs: now() });
-      return { send: state };
+      return { send: state, booking };
     });
     if (!action) return;
     if (action.uncertain) {
@@ -125,7 +125,9 @@ function createReminderService({ db, queue, sendSms, now = Date.now, newVersion 
 
     let message;
     try {
-      message = await sendSms(action.send.phone, messageFor(action.send));
+      message = sendNotification
+        ? await sendNotification(action.booking, bookingId, action.send.phone, messageFor(action.send))
+        : await sendSms(action.send.phone, messageFor(action.send));
     } catch (error) {
       // An HTTP rejection confirms no message was accepted. A timeout/5xx may
       // have accepted the SMS: do not blindly retry and send a duplicate.
@@ -148,7 +150,7 @@ function createReminderService({ db, queue, sendSms, now = Date.now, newVersion 
     await db.runTransaction(async tx => {
       const [stateDoc, bookingDoc] = await Promise.all([tx.get(ref.state), tx.get(ref.booking)]);
       if (stateDoc.data()?.version !== version) return;
-      tx.update(ref.state, { status: 'sent', messageSid: message.sid, sentMs: now() });
+      tx.update(ref.state, { status: 'sent', channel: message.channel || 'sms', deliveryStatus: message.status || 'sent', messageSid: message.sid, sentMs: now() });
       const current = planFor(bookingDoc.data(), now());
       if (current?.fingerprint === action.send.fingerprint) tx.update(ref.booking, {
         reminderSent: true, reminderTimeSlot: current.timeSlot, reminderSentAt: new Date(now())

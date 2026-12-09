@@ -1,3 +1,11 @@
+// Send account proof to customer management endpoints; never send it to an AI.
+async function customerBookingHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  const user = typeof firebase !== 'undefined' && firebase.auth().currentUser;
+  if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
+  return headers;
+}
+
 
 // Booking.js v5.0 - Authentication Integration
 console.log('🚀 Booking.js v5.0 loaded - Authentication & user bookings enabled');
@@ -129,6 +137,30 @@ function routeManageBookingDeepLink() {
   routeWhenReady();
 }
 
+async function routeWalletActionDeepLink() {
+  const token = new URLSearchParams(window.location.search).get('walletAction');
+  if (!token) return;
+  window.walletActionToken = token;
+  try {
+    const response = await fetch(`${getFunctionsBaseUrl()}/resolveWalletAction`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || 'This Wallet link is no longer valid.');
+    if (payload.action === 'book') {
+      document.getElementById('booking')?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const booking = { id: payload.booking.bookingId, ...payload.booking };
+    if (payload.action === 'reschedule') startBookingReschedule(booking, '');
+    if (payload.action === 'cancel') showCancellationModal(booking.id, booking.name);
+  } catch (error) {
+    showPopup(error.message);
+  }
+}
+
 async function createGuestBooking(data) {
   const baseUrl = getFunctionsBaseUrl();
   if (!baseUrl) throw new Error('Missing projectId for functions URL');
@@ -168,10 +200,11 @@ async function submitBookingReschedule(newTimeSlot) {
 
   const response = await fetch(`${baseUrl}/rescheduleBooking`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await customerBookingHeaders(),
     body: JSON.stringify({
       bookingId: rescheduleState.bookingId,
       phone: rescheduleState.phone,
+      walletActionToken: window.walletActionToken || null,
       newTimeSlot
     })
   });
@@ -572,7 +605,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         showPopup(`Appointment rescheduled.${smsNote}`);
         cancelBookingReschedule();
         form.reset();
-        slotContainer.innerHTML = '';
         if (window.refreshUserBookings) setTimeout(() => window.refreshUserBookings(), 500);
         const lookupButton = document.getElementById('lookupBookingBtn');
         const lookupPhone = document.getElementById('lookupPhone');
@@ -609,7 +641,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       
       recordBookingTimestamp(); // start 10-minute cooldown on this device
-      confetti();
+      if (typeof confetti === 'function') confetti();
       showPopup("✅ Booking Confirmed!");
       
       // Show calendar option after successful booking
@@ -621,7 +653,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       
       form.reset();
-      slotContainer.innerHTML = '';
       
       // Re-apply auto-fill if logged in (and not in guest mode)
       if (authManager && authManager.isLoggedIn() && !window.guestBookingMode) {
@@ -654,6 +685,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   setupBookingLookup();
   routeManageBookingDeepLink();
+  routeWalletActionDeepLink();
 });
 
 // Initialize availability configuration
@@ -892,7 +924,7 @@ function setupBookingLookup() {
 
       const res = await fetch(`${baseUrl}/lookupBookingByPhone`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await customerBookingHeaders(),
         body: JSON.stringify({ phone })
       });
 
@@ -991,6 +1023,8 @@ function showCancellationModal(bookingId, customerName) {
     return;
   }
   
+  if (cancelYesBtn.disabled) return; // Keep the in-flight cancellation's owner.
+
   // Update the message with customer name
   message.textContent = `Are you sure you want to cancel the booking for ${customerName}?`;
   
@@ -1010,9 +1044,24 @@ function showCancellationModal(bookingId, customerName) {
   
   // Confirm cancellation button
   cancelYesBtn.onclick = async () => {
-    console.log('✅ Confirm cancellation clicked');
-    modal.style.display = 'none';
-    await performCancellation(bookingId, customerName);
+    if (cancelYesBtn.disabled) return;
+    const originalLabel = cancelYesBtn.innerHTML;
+    cancelYesBtn.disabled = true;
+    cancelNoBtn.disabled = true;
+    cancelYesBtn.setAttribute('aria-busy', 'true');
+    message.setAttribute('role', 'status');
+    message.textContent = 'Cancelling your appointment…';
+    cancelYesBtn.innerHTML = '<span class="booking-action-spinner" aria-hidden="true"></span> Cancelling…';
+    try {
+      const cancelled = await performCancellation(bookingId, customerName);
+      if (cancelled) modal.style.display = 'none';
+      else message.textContent = 'Your appointment could not be cancelled. Please try again.';
+    } finally {
+      cancelYesBtn.disabled = false;
+      cancelNoBtn.disabled = false;
+      cancelYesBtn.removeAttribute('aria-busy');
+      cancelYesBtn.innerHTML = originalLabel;
+    }
   };
   
   console.log('✅ Event listeners attached');
@@ -1027,12 +1076,12 @@ async function performCancellation(bookingId, customerName) {
     const phone = (lookupPhoneInput && lookupPhoneInput.value.trim()) || (accountUser && accountUser.phone) || '';
     const baseUrl = getFunctionsBaseUrl();
 
-    if (baseUrl && phone) {
+    if (baseUrl && (phone || window.walletActionToken)) {
       // Use Cloud Function (works for both guests and logged-in users)
       const res = await fetch(`${baseUrl}/cancelGuestBooking`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId, phone })
+        headers: await customerBookingHeaders(),
+        body: JSON.stringify({ bookingId, phone, walletActionToken: window.walletActionToken || null })
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok || !payload.success) {
@@ -1058,9 +1107,11 @@ async function performCancellation(bookingId, customerName) {
       setTimeout(() => window.refreshUserBookings(), 500);
     }
 
+    return true;
   } catch (error) {
     console.error('Error cancelling booking:', error);
     showPopup(error.message || 'Sorry, there was an error cancelling your booking. Please try again.');
+    return false;
   }
 }
 

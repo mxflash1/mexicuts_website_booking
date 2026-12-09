@@ -180,7 +180,7 @@ async function viewClientDetails(clientId) {
       throw new Error('Client not found');
     }
 
-    const client = clientDoc.data();
+    const client = { ...clientDoc.data(), id: clientId };
 
     // Query by both userId AND phone to catch all bookings for this person
     // (covers logged-in bookings, legacy bookings, and same-phone guest bookings).
@@ -215,8 +215,27 @@ async function viewClientDetails(clientId) {
       if (cached) cached.bookingCount = bookings.length;
     }
 
+    // Load the one-to-one Wallet pass identity and any device registrations.
+    // These collections are admin-readable and Cloud-Functions-write-only.
+    let walletConnection = null;
+    try {
+      const enrollment = (await window.db.collection('walletEnrollments').doc(clientId).get()).data() || {};
+      walletConnection = { invitationEnabled: enrollment.enabled === true, registeredDeviceCount: 0 };
+      const passDocument = await window.db.collection('walletPasses').doc(clientId).get();
+      if (passDocument.exists) {
+        const pass = passDocument.data();
+        const registrations = await window.db.collection('walletRegistrations')
+          .where('clientId', '==', clientId)
+          .get();
+        walletConnection = { ...walletConnection, ...pass, registeredDeviceCount: registrations.size };
+      }
+    } catch (walletError) {
+      walletConnection = { unavailable: true };
+      console.warn('Could not load Wallet connection:', walletError);
+    }
+
     // Show modal with details
-    if (request === clientDetailsRequest) showClientModal(client, bookings);
+    if (request === clientDetailsRequest) showClientModal(client, bookings, walletConnection);
 
   } catch (error) {
     console.error('Error loading client details:', error);
@@ -229,7 +248,7 @@ async function viewClientDetails(clientId) {
 }
 
 // Show client details modal
-function showClientModal(client, bookings) {
+function showClientModal(client, bookings, walletConnection) {
   // Separate upcoming and past bookings
   const now = new Date();
   const upcomingBookings = [];
@@ -314,6 +333,42 @@ function showClientModal(client, bookings) {
           </div>
         </div>
 
+        <div class="wallet-connection" aria-label="Apple Wallet connection" data-available="${!walletConnection?.unavailable}" data-enabled="${walletConnection?.invitationEnabled === true}" data-installed="${walletConnection?.registeredDeviceCount > 0}">
+          <div class="wallet-connection__head">
+            <div>
+              <div class="section-heading" style="margin:0;">Apple Wallet loyalty card</div>
+              <p class="text-tertiary">Appointment details and reminders on their iPhone.</p>
+            </div>
+            <span class="badge ${walletConnection && walletConnection.registeredDeviceCount > 0 ? 'badge--success' : walletConnection ? 'badge--warning' : ''}">
+              ${walletConnection?.unavailable ? 'Status unavailable' : walletConnection && walletConnection.registeredDeviceCount > 0 ? 'Installed' : walletConnection?.serialNumber ? 'Not installed' : 'Not issued'}
+            </span>
+          </div>
+          ${walletConnection?.serialNumber && !walletConnection.unavailable ? `
+            <dl class="wallet-connection__details">
+              <div><dt>Pass serial</dt><dd>${(walletConnection.serialNumber || '').replace(/</g, '&lt;')}</dd></div>
+              <div><dt>Member ID</dt><dd>${(walletConnection.memberIdentifier || '').replace(/</g, '&lt;')}</dd></div>
+              <div><dt>Last update</dt><dd>${({ queued: 'Update queued', accepted: 'Apple accepted the update', failed: 'Update failed; retry pending', 'no-devices': 'No registered device' })[walletConnection.lastPushStatus] || 'No update sent yet'}</dd></div>
+              <div><dt>Registered devices</dt><dd>${walletConnection.registeredDeviceCount}</dd></div>
+            </dl>
+          ` : `<p class="wallet-connection__empty">Clients can sign in on their iPhone to add their card. You can also download their card here and share it directly with them.</p>`}
+          <div class="wallet-invitation-control">
+            <div><strong>Loyalty card invitation</strong><p class="text-tertiary">When on, this client sees an invitation after signing in. Installed cards receive appointment updates and personal messages. Off keeps SMS.</p></div>
+            <button type="button" class="btn" role="switch" aria-checked="${walletConnection?.invitationEnabled === true}" aria-label="Loyalty card invitation" data-wallet-action="enrollment" ${walletConnection?.unavailable ? 'disabled' : ''}>${walletConnection?.invitationEnabled ? 'On' : 'Off'}</button>
+          </div>
+          <div class="wallet-connection__actions">
+            <button type="button" class="btn" data-wallet-action="download">Download client card</button>
+            <button type="button" class="btn" data-wallet-action="link">Copy setup link</button>
+            <button type="button" class="btn" data-wallet-action="status">Check delivery</button>
+            ${walletConnection?.serialNumber && !walletConnection.unavailable ? '<button type="button" class="btn" data-wallet-action="refresh">Refresh card</button>' : ''}
+          </div>
+          <label for="walletPersonalMessage">Personal message</label>
+          <textarea id="walletPersonalMessage" class="form-input" rows="3" maxlength="240" placeholder="Write a message for this client"></textarea>
+          <p class="text-tertiary">Up to 240 characters. Available after this client installs their card. Wallet alerts depend on their device settings.</p>
+          <button type="button" class="btn" data-wallet-action="message">Send Wallet message</button>
+          <p class="text-tertiary">Share this client's card only with them. Installation does not guarantee alerts; clients control Wallet notifications.</p>
+          <p class="wallet-action-status" role="status" aria-live="polite"></p>
+        </div>
+
         ${upcomingBookings.length > 0 ? `
           <div class="section-heading"><svg class="icon-leading"><use href="#i-calendar"/></svg> Upcoming · ${upcomingBookings.length}</div>
           ${upcomingBookings.map(formatBooking).join('')}
@@ -336,6 +391,11 @@ function showClientModal(client, bookings) {
   }
 
   document.body.insertAdjacentHTML('beforeend', modalHTML);
+  const walletPanel = document.querySelector('#clientDetailsModal .wallet-connection');
+  walletPanel.querySelectorAll('[data-wallet-action]').forEach(button => {
+    button.addEventListener('click', () => manageClientWallet(client.id, button, walletPanel));
+  });
+  updateWalletControls(walletPanel);
 }
 
 // Helper function to parse booking date
@@ -657,3 +717,97 @@ window.approveClient = approveClient;
 window.rejectClient = rejectClient;
 window.loadPendingClients = loadPendingClients;
 
+async function manageClientWallet(clientId, button, panel) {
+  const status = panel.querySelector('.wallet-action-status');
+  const buttons = [...panel.querySelectorAll('button')];
+  buttons.forEach(control => { control.disabled = true; });
+  status.textContent = 'Preparing…';
+  try {
+    const action = button.dataset.walletAction;
+    if (action === 'link') {
+      await navigator.clipboard.writeText('https://mexicuts.au/#walletPassSection');
+      status.textContent = 'Setup link copied. Ask the client to sign in on their iPhone and add their card.';
+      return;
+    }
+    const payload = { clientId, action };
+    if (action === 'enrollment') payload.enabled = panel.dataset.enabled !== 'true';
+    if (action === 'message') {
+      const input = panel.querySelector('#walletPersonalMessage');
+      const message = input.value.trim();
+      if (!message || message.length > 240) throw Error('Write a message between 1 and 240 characters.');
+      if (input.dataset.requestText !== message) {
+        input.dataset.requestText = message;
+        input.dataset.requestId = crypto.randomUUID();
+      }
+      payload.message = message; payload.requestId = input.dataset.requestId;
+    }
+    const user = firebase.auth().currentUser;
+    if (!user) throw new Error('Sign in again to manage client cards.');
+    const token = await user.getIdToken();
+    const project = firebase.app().options.projectId;
+    const response = await fetch(`https://us-central1-${project}.cloudfunctions.net/adminWalletCard`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || 'Wallet is not available yet. Check the service setup.');
+    }
+    if (action === 'status') {
+      const result = await response.json();
+      panel.dataset.enabled = String(result.enabled);
+      panel.dataset.installed = String(result.installed);
+      const toggle = panel.querySelector('[data-wallet-action="enrollment"]');
+      toggle.setAttribute('aria-checked', String(result.enabled));
+      toggle.textContent = result.enabled ? 'On' : 'Off';
+      const delivery = { queued: 'Update queued.', accepted: 'Apple accepted the latest push. This does not confirm that an alert was shown.', failed: 'Push failed; retry is pending.', 'no-devices': 'No reachable Wallet device.', none: 'No push sent yet.' };
+      status.textContent = `${result.channel === 'wallet' ? 'Appointment messages use Wallet; SMS is skipped.' : 'Appointment messages use SMS.'} ${delivery[result.pushStatus] || delivery.none}`;
+      return;
+    }
+    if (action === 'enrollment') {
+      const result = await response.json();
+      panel.dataset.enabled = String(result.enabled);
+      const toggle = panel.querySelector('[data-wallet-action="enrollment"]');
+      toggle.setAttribute('aria-checked', String(result.enabled));
+      toggle.textContent = result.enabled ? 'On' : 'Off';
+      status.textContent = result.enabled ? 'Invitation enabled for this client only. Ask them to sign in on their iPhone.' : 'Invitation and Wallet messages off. This client keeps normal SMS.';
+      return;
+    }
+    if (action === 'message') {
+      status.textContent = 'Message queued for this client’s Wallet card. Check update status shortly.';
+      const input = panel.querySelector('#walletPersonalMessage');
+      input.value = '';
+      delete input.dataset.requestText;
+      delete input.dataset.requestId;
+      return;
+    }
+    if (action === 'refresh') {
+      status.textContent = 'Refresh queued. Reopen this client shortly to check the update status.';
+      return;
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'mexi-cuts-client-card.pkpass';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    status.textContent = 'Card downloaded. Share it with this client to open in Apple Wallet.';
+  } catch (error) {
+    status.textContent = error.message || 'Could not prepare the card. Try again.';
+  } finally {
+    updateWalletControls(panel);
+  }
+}
+
+function updateWalletControls(panel) {
+  const enabled = panel.dataset.enabled === 'true';
+  const installed = panel.dataset.installed === 'true';
+  panel.querySelectorAll('[data-wallet-action]').forEach(button => {
+    const action = button.dataset.walletAction;
+    button.disabled = panel.dataset.available === 'false' || (['enrollment', 'status'].includes(action) ? false : action === 'message' ? !enabled || !installed : !enabled);
+  });
+  const input = panel.querySelector('#walletPersonalMessage');
+  if (input) input.disabled = !enabled || !installed;
+}

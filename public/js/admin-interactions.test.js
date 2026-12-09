@@ -116,6 +116,81 @@ test('sheet UI hides verified matches, labels conflicts, and fails closed on dat
 });
 
 
+test('client wallet errors are visible and controls recover without claiming installation', async () => {
+ const h=setup(['admin-clients.js']);
+ h.run("showClientModal({id:'c1',name:'Test',phone:'0400000000'},[],{unavailable:true})");
+ const panel=h.document.querySelector('.wallet-connection');
+ assert.match(panel.textContent,/Status unavailable/);
+ assert.equal(panel.querySelector('[data-wallet-action="refresh"]'),null);
+ const button=panel.querySelector('[data-wallet-action="download"]');
+ h.context.walletPanel=panel;h.context.walletButton=button;
+ await h.run("manageClientWallet('c1',walletButton,walletPanel)");
+ assert.equal(button.disabled,true);
+ assert.notEqual(panel.querySelector('.wallet-action-status').textContent,'Preparing…');
+});
+
+test('admin wallet refresh uses authenticated client ID and reports queued, not delivered', async () => {
+ const h=setup(['admin-clients.js']);
+ h.run("firebase.auth=()=>({currentUser:{getIdToken:async()=> 'test-token'}}); firebase.app=()=>({options:{projectId:'test'}})");
+ h.run("showClientModal({id:'c1',name:'Test',phone:'0400000000'},[],{serialNumber:'pass1',registeredDeviceCount:1,invitationEnabled:true})");
+ const panel=h.document.querySelector('.wallet-connection');
+ h.context.walletPanel=panel;h.context.walletButton=panel.querySelector('[data-wallet-action="refresh"]');
+ await h.run("manageClientWallet('c1',walletButton,walletPanel)");
+ const request=h.calls.requests[0];
+ assert.deepEqual(JSON.parse(request.options.body),{clientId:'c1',action:'refresh'});
+ assert.equal(request.options.headers.Authorization,'Bearer test-token');
+ assert.match(panel.querySelector('.wallet-action-status').textContent,/queued/);
+});
+
+test('editing a client still opens the edit form without a wallet panel', async () => {
+ const h=setup(['admin-clients.js']);h.records.users.set('c1',{name:'Test',phone:'0400000000'});
+ await h.run("editClient('c1')");
+ assert.ok(h.document.getElementById('editClientForm'));
+ assert.equal(h.document.querySelector('#editClientModal .wallet-connection'),null);
+});
+
+test('each client has an independent invitation switch and messaging stays disabled until installed',async()=>{
+ const h=setup(['admin-clients.js']);h.run("firebase.auth=()=>({currentUser:{getIdToken:async()=> 'test-token'}}); firebase.app=()=>({options:{projectId:'test'}})");
+ h.run("showClientModal({id:'c1',name:'Test',phone:'0400000000'},[],{invitationEnabled:false,registeredDeviceCount:0})");
+ const panel=h.document.querySelector('.wallet-connection'),toggle=panel.querySelector('[data-wallet-action="enrollment"]');
+ assert.equal(toggle.getAttribute('aria-checked'),'false');assert.equal(panel.querySelector('[data-wallet-action="message"]').disabled,true);
+ h.context.walletPanel=panel;h.context.walletButton=toggle;
+ const gate=deferred();h.gateFetch(gate);const task=h.run("manageClientWallet('c1',walletButton,walletPanel)");await flush();
+ assert.deepEqual(JSON.parse(h.calls.requests[0].options.body),{clientId:'c1',action:'enrollment',enabled:true});
+ gate.resolve({ok:true,json:async()=>({enabled:true,promptVersion:1})});await task;
+ assert.equal(toggle.getAttribute('aria-checked'),'true');assert.equal(panel.querySelector('[data-wallet-action="download"]').disabled,false);assert.equal(panel.querySelector('[data-wallet-action="message"]').disabled,true);
+});
+
+for (const storedId of [undefined, 'stale-profile-id']) {
+ test(`client detail message button sends document ID when profile ID is ${storedId}`,async()=>{
+  const h=setup(['admin-clients.js']);
+  h.records.users.set('c1',{name:'Test',...(storedId ? {id:storedId} : {})});
+  h.records.walletEnrollments=new Map([['c1',{enabled:true}]]);
+  h.records.walletPasses=new Map([['c1',{serialNumber:'pass1'}]]);
+  h.records.walletRegistrations=new Map([['device1',{clientId:'c1'}]]);
+  h.run("firebase.auth=()=>({currentUser:{getIdToken:async()=> 'test-token'}}); firebase.app=()=>({options:{projectId:'test'}}); crypto={randomUUID:()=> '12345678-1234-1234-1234-123456789012'}");
+  await h.run("viewClientDetails('c1')");
+  const panel=h.document.querySelector('.wallet-connection');
+  panel.querySelector('#walletPersonalMessage').value='See you soon';
+  panel.querySelector('[data-wallet-action="message"]').click();await flush();
+  assert.equal(h.calls.requests.length,1);
+  assert.deepEqual(JSON.parse(h.calls.requests[0].options.body),{clientId:'c1',action:'message',message:'See you soon',requestId:'12345678-1234-1234-1234-123456789012'});
+  assert.match(panel.querySelector('.wallet-action-status').textContent,/queued/);
+ });
+}
+
+test('delivery check refreshes the routing state without sending a message',async()=>{
+ const h=setup(['admin-clients.js']);h.run("firebase.auth=()=>({currentUser:{getIdToken:async()=> 'test-token'}}); firebase.app=()=>({options:{projectId:'test'}})");
+ h.run("showClientModal({id:'c1',name:'Test'},[],{invitationEnabled:true,registeredDeviceCount:1})");
+ const panel=h.document.querySelector('.wallet-connection');const gate=deferred();h.gateFetch(gate);
+ panel.querySelector('[data-wallet-action="status"]').click();await flush();
+ assert.deepEqual(JSON.parse(h.calls.requests[0].options.body),{clientId:'c1',action:'status'});
+ gate.resolve({ok:true,json:async()=>({enabled:true,installed:false,channel:'sms',pushStatus:'no-devices'})});await flush();
+ assert.match(panel.querySelector('.wallet-action-status').textContent,/use SMS/);
+ assert.equal(panel.querySelector('[data-wallet-action="message"]').disabled,true);
+ assert.equal(panel.querySelector('[data-wallet-action="status"]').disabled,false);
+});
+
 async function manualBookingHarness() {
  const h=setup(['admin.js']);
  h.el=id=>h.document.getElementById(id);

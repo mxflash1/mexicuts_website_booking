@@ -59,5 +59,29 @@ service cloud.firestore {
     match /rateLimits/{doc} {
       allow read, write: if false;
     }
+
+    // Invitations cannot be granted through the client-writable profile.
+    match /walletEnrollments/{clientId} {
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == clientId);
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // Apple Wallet operational metadata is written only by Cloud Functions.
+    // Admins can read pass connection state in the CRM; clients receive passes
+    // through authenticated HTTPS endpoints instead of reading these documents.
+    match /walletPasses/{clientId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /walletDevices/{deviceId} {
+      allow read, write: if false;
+    }
+
+    match /walletRegistrations/{registrationId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
   }
 }

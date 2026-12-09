@@ -1,5 +1,6 @@
-const { cleanupSheet } = require('./booking-sheet-cleanup');
+const { canAccessBooking } = require('./customer-access');
 const functionsV1 = require('firebase-functions');
+const { cleanupSheet } = require('./booking-sheet-cleanup');
 const { uniqueVisitDates } = require('./leaderboard-visits');
 const admin = require('firebase-admin');
 const nodemailer = require('nodemailer');
@@ -13,6 +14,8 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onTaskDispatched } = require('firebase-functions/v2/tasks');
 const { getFunctions } = require('firebase-admin/functions');
 const { createReminderService, relevantChange } = require('./reminders/service');
+const { routeClientNotification } = require('./wallet/notification-routing');
+const { verifyActionToken } = require('./wallet/security');
 const { isSlotInUnavailableWindow } = require('./availability');
 
 // Initialize Firebase Admin
@@ -29,6 +32,7 @@ const TWILIO_PHONE_NUMBER = defineSecret('TWILIO_PHONE_NUMBER');
 const GOOGLE_SHEETS_CREDENTIALS = defineSecret('GOOGLE_SHEETS_CREDENTIALS');
 const GOOGLE_SHEET_ID = defineSecret('GOOGLE_SHEET_ID');
 const PAYMENT_SHEET_ID = defineSecret('PAYMENT_SHEET_ID');
+const WALLET_ACTION_SECRET = defineSecret('WALLET_ACTION_SECRET');
 const MANAGE_BOOKING_URL = 'https://mexicuts.au/?manage=booking#manage-booking';
 const INSTAGRAM_DM_URL = 'https://ig.me/m/mexi_cuts';
 const OWNER_EMAIL_SHA256 = 'b85acd4b1caf5cdde818a59b4f81f1a75cad45fc94c0e2c88797ec810da23ed6';
@@ -127,12 +131,22 @@ function rateLimitDocId(prefix, value) {
   return `${prefix}_${crypto.createHash('sha256').update(String(value)).digest('hex')}`;
 }
 
+function walletActionAuthorizes(token, expectedAction, bookingId, clientId) {
+  if (!token) return false;
+  try {
+    const payload = verifyActionToken(token, process.env.WALLET_ACTION_SECRET);
+    return payload.action === expectedAction && payload.bookingId === bookingId && payload.clientId === clientId;
+  } catch (error) {
+    return false;
+  }
+}
+
 async function getOptionalRequestUser(req) {
   const authorization = String(req.headers.authorization || '');
   if (!authorization.startsWith('Bearer ')) return null;
   const token = authorization.slice(7).trim();
   if (!token) return null;
-  return auth.verifyIdToken(token);
+  return auth.verifyIdToken(token, true);
 }
 
 // Function to format date in readable format (e.g., "24, August, Wednesday")
@@ -336,11 +350,11 @@ async function handleBookingApproved(bookingData, bookingId) {
       const price = bookingData.price || 20;
       const smsMessage = `Mexi Cuts appointment confirmed\nDate: ${formattedDate}\nTime: ${time}\nService: ${service} ($${price})\nLocation: 6 Rosella Tce, Peregian Springs\nMaps: https://maps.google.com/?q=6+Rosella+Tce,+Peregian+Springs,+Sunshine+Coast,+QLD,+Australia\nReschedule or cancel: ${MANAGE_BOOKING_URL}\nQuestions? DM @mexi_cuts: ${INSTAGRAM_DM_URL}\nDO NOT REPLY`;
 
-      await client.messages.create({
+      await routeClientNotification(admin.firestore(), admin, bookingData, bookingId, 'booking-confirmation', () => client.messages.create({
         body: smsMessage,
         from: process.env.TWILIO_PHONE_NUMBER,
         to: formatPhoneNumber(bookingData.phone)
-      });
+      }));
 
       console.log('✅ SMS confirmation sent to client successfully (on approval)');
     } catch (smsError) {
@@ -551,12 +565,19 @@ exports.notifyReschedule = onRequest(
   { region: 'us-central1', invoker: 'public', cors: true, secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER] },
   async (req, res) => {
     try {
-      const { bookingId, newTimeSlot, phone, name } = req.body || {};
-
-      if (!bookingId || !newTimeSlot || !phone) {
-        res.status(400).json({ success: false, message: 'Missing required fields' });
-        return;
+      if (req.method !== 'POST') return res.status(405).send('Method not allowed');
+      let user;
+      try { user = await getOptionalRequestUser(req); } catch {}
+      if (!user) return res.status(401).json({ success: false, message: 'Sign in required' });
+      if (user.admin !== true) return res.status(403).json({ success: false, message: 'Admin access required' });
+      const { bookingId } = req.body || {};
+      if (typeof bookingId !== 'string' || !bookingId || bookingId.includes('/')) {
+        return res.status(400).json({ success: false, message: 'Invalid booking' });
       }
+      const snapshot = await admin.firestore().collection('bookings').doc(bookingId).get();
+      if (!snapshot.exists) return res.status(404).json({ success: false, message: 'Booking not found' });
+      const booking = snapshot.data();
+      const { timeSlot: newTimeSlot, phone, name } = booking;
 
       const formattedDate = formatReadableDate(newTimeSlot);
       // timeSlot format: "YYYY-MM-DD HH:MM" — time is everything after first space
@@ -572,14 +593,14 @@ exports.notifyReschedule = onRequest(
         `Questions? DM @mexi_cuts: ${INSTAGRAM_DM_URL}. DO NOT REPLY`;
 
       const twilioClient = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-      const msg = await twilioClient.messages.create({
+      const msg = await routeClientNotification(admin.firestore(), admin, booking, bookingId, 'booking-rescheduled', () => twilioClient.messages.create({
         body: smsBody,
         from: process.env.TWILIO_PHONE_NUMBER,
         to: formattedPhone
-      });
+      }));
 
       console.log(`✅ Reschedule SMS sent | booking: ${bookingId} | to: ${formattedPhone} | Twilio SID: ${msg.sid} | status: ${msg.status}`);
-      res.json({ success: true, sid: msg.sid });
+      res.json({ success: true, channel: msg.channel, status: msg.status });
     } catch (err) {
       console.error('❌ notifyReschedule error:', err);
       res.status(500).json({ success: false, message: 'Failed to send reschedule notification' });
@@ -598,7 +619,7 @@ exports.lookupBookingByPhone = onRequest(
   async (req, res) => {
     res.set('Access-Control-Allow-Origin', '*');
     res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
@@ -611,6 +632,7 @@ exports.lookupBookingByPhone = onRequest(
     }
 
     try {
+      const requestUser = await getOptionalRequestUser(req);
       const { phone } = req.body || {};
       if (!phone || typeof phone !== 'string') {
         res.status(400).json({ success: false, message: 'Missing phone number' });
@@ -641,6 +663,7 @@ exports.lookupBookingByPhone = onRequest(
       const bookings = snapshot.docs
         .filter(doc => {
           const data = doc.data();
+          if (!canAccessBooking(data, requestUser, false, phone)) return false;
           const appointmentDate = parseAppointmentTime(data.timeSlot);
           return appointmentDate && !Number.isNaN(appointmentDate.getTime()) && appointmentDate > now && (data.status || 'pending') !== 'rejected';
         })
@@ -663,19 +686,19 @@ exports.lookupBookingByPhone = onRequest(
   }
 );
 
-// Public endpoint: cancel a booking by phone number verification.
-// Caller must provide the bookingId AND the matching phone number — prevents
-// random cancellation of other people's bookings.
+// Customer endpoint: account bookings require ownership or a scoped Wallet token.
+// Legacy guest bookings retain the matching-phone fallback.
 exports.cancelGuestBooking = onRequest(
   {
     region: 'us-central1',
     invoker: 'public',
-    cors: true
+    cors: true,
+    secrets: [WALLET_ACTION_SECRET]
   },
   async (req, res) => {
     res.set('Access-Control-Allow-Origin', '*');
     res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
@@ -688,10 +711,11 @@ exports.cancelGuestBooking = onRequest(
     }
 
     try {
-      const { bookingId, phone } = req.body || {};
+      const requestUser = await getOptionalRequestUser(req);
+      const { bookingId, phone, walletActionToken } = req.body || {};
 
-      if (!bookingId || !phone) {
-        res.status(400).json({ success: false, message: 'Missing bookingId or phone' });
+      if (!bookingId || (!phone && !walletActionToken)) {
+        res.status(400).json({ success: false, message: 'Missing booking authorization' });
         return;
       }
 
@@ -706,10 +730,10 @@ exports.cancelGuestBooking = onRequest(
 
       const bookingData = bookingDoc.data();
 
-      // Verify the provided phone matches the booking — prevents cancelling others' bookings
-      const normalise = p => (p || '').replace(/\D/g, '').replace(/^61/, '0');
-      if (normalise(bookingData.phone) !== normalise(phone)) {
-        res.status(403).json({ success: false, message: 'Phone number does not match this booking' });
+      // Account bookings require identity proof; phone matching is guest-only.
+      const walletAuthorized = walletActionAuthorizes(walletActionToken, 'cancel', bookingId, bookingData.userId);
+      if (!canAccessBooking(bookingData, requestUser, walletAuthorized, phone)) {
+        res.status(403).json({ success: false, message: 'Sign in to the account that owns this booking, or use its secure management link' });
         return;
       }
 
@@ -731,12 +755,12 @@ exports.rescheduleBooking = onRequest(
     region: 'us-central1',
     invoker: 'public',
     cors: true,
-    secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER]
+    secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER, WALLET_ACTION_SECRET]
   },
   async (req, res) => {
     res.set('Access-Control-Allow-Origin', '*');
     res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
@@ -749,9 +773,10 @@ exports.rescheduleBooking = onRequest(
     }
 
     try {
-      const { bookingId, phone, newTimeSlot } = req.body || {};
-      if (!bookingId || !phone || !newTimeSlot) {
-        res.status(400).json({ success: false, message: 'Missing booking, phone number, or new time' });
+      const requestUser = await getOptionalRequestUser(req);
+      const { bookingId, phone, newTimeSlot, walletActionToken } = req.body || {};
+      if (!bookingId || (!phone && !walletActionToken) || !newTimeSlot) {
+        res.status(400).json({ success: false, message: 'Missing booking authorization or new time' });
         return;
       }
 
@@ -774,7 +799,6 @@ exports.rescheduleBooking = onRequest(
       }
       const bookingRef = db.collection('bookings').doc(String(bookingId));
       const newSlotRef = db.collection('bookedSlots').doc(newSlotId);
-      const normalise = value => String(value || '').replace(/\D/g, '').replace(/^61/, '0');
       let updatedBooking = null;
 
       await db.runTransaction(async tx => {
@@ -782,7 +806,8 @@ exports.rescheduleBooking = onRequest(
         if (!bookingDoc.exists) throw new Error('BOOKING_NOT_FOUND');
 
         const booking = bookingDoc.data();
-        if (normalise(booking.phone) !== normalise(phone)) throw new Error('PHONE_MISMATCH');
+        const walletAuthorized = walletActionAuthorizes(walletActionToken, 'reschedule', bookingId, booking.userId);
+        if (!canAccessBooking(booking, requestUser, walletAuthorized, phone)) throw new Error('PHONE_MISMATCH');
 
         const oldAppointmentDate = parseAppointmentTime(booking.timeSlot);
         if (!oldAppointmentDate || oldAppointmentDate <= new Date()) throw new Error('BOOKING_PASSED');
@@ -821,6 +846,7 @@ exports.rescheduleBooking = onRequest(
       // Confirm the change by SMS. The booking stays rescheduled if Twilio is
       // temporarily unavailable; the API reports smsSent so the UI can explain it.
       let smsSent = false;
+      let notificationChannel = null;
       try {
         const formattedDate = formatReadableDate(newTimeSlot);
         const [, timePart, ampm] = newTimeSlot.split(' ');
@@ -831,21 +857,22 @@ exports.rescheduleBooking = onRequest(
           `Reschedule or cancel: ${MANAGE_BOOKING_URL}\n` +
           `Questions? DM @mexi_cuts: ${INSTAGRAM_DM_URL}. DO NOT REPLY`;
         const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-        await client.messages.create({
+        const notification = await routeClientNotification(admin.firestore(), admin, updatedBooking, bookingId, 'booking-rescheduled', () => client.messages.create({
           body: message,
           from: process.env.TWILIO_PHONE_NUMBER,
           to: formatPhoneNumber(updatedBooking.phone)
-        });
-        smsSent = true;
+        }));
+        notificationChannel = notification.channel;
+        smsSent = notification.channel === 'sms';
       } catch (smsError) {
         console.error('Reschedule saved but confirmation SMS failed:', smsError.message);
       }
 
-      res.json({ success: true, smsSent });
+      res.json({ success: true, smsSent, notificationChannel });
     } catch (err) {
       const knownErrors = {
         BOOKING_NOT_FOUND: [404, 'Booking not found'],
-        PHONE_MISMATCH: [403, 'Phone number does not match this booking'],
+        PHONE_MISMATCH: [403, 'Sign in to the account that owns this booking, or use its secure management link'],
         BOOKING_PASSED: [409, 'Past appointments cannot be rescheduled'],
         SAME_SLOT: [400, 'Please choose a different appointment time'],
         SLOT_TAKEN: [409, 'That time was just booked. Please choose another.']
@@ -1153,9 +1180,9 @@ function appointmentReminderService() {
   return createReminderService({
     db: admin.firestore(),
     queue: getFunctions().taskQueue('locations/us-central1/functions/sendAppointmentReminder'),
-    sendSms: (to, body) => twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN, {
+    sendNotification: (booking, bookingId, to, body) => routeClientNotification(admin.firestore(), admin, booking, bookingId, 'appointment-24h', () => twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN, {
       timeout: 20000, autoRetry: false
-    }).messages.create({ to, body, from: process.env.TWILIO_PHONE_NUMBER })
+    }).messages.create({ to, body, from: process.env.TWILIO_PHONE_NUMBER }))
   });
 }
 
@@ -2860,3 +2887,6 @@ exports.updateFrequencyStatsNow = onRequest(
     }
   }
 );
+
+// Apple Wallet Store Card issuance and update web service.
+Object.assign(exports, require('./wallet/functions'));

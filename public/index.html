@@ -25,7 +25,7 @@
       }
     </script>
 
-    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/style.css?v=mexicard20261209" />
     <link rel="stylesheet" href="css/wrapped.css" />
     <link rel="stylesheet" href="css/opening-hours.css?v=inline-final20261207" />
   
@@ -188,6 +188,16 @@
       <!-- Date and time are selected in the weekly calendar above. -->
       <button type="submit">Confirm Booking</button>
     </form>
+
+    <section id="walletPassSection" class="wallet-pass" aria-labelledby="walletPassTitle" hidden>
+      <div>
+        <p class="wallet-pass__eyebrow">Your loyalty card</p>
+        <h3 id="walletPassTitle">Mexi Cuts in Apple Wallet</h3>
+        <p>Keep your appointment details and personal updates from Matias in Apple Wallet.</p>
+      </div>
+      <button id="downloadWalletPassBtn" class="wallet-pass__button" type="button">Add loyalty card to Apple Wallet</button>
+      <p id="walletPassStatus" class="wallet-pass__status" role="status" aria-live="polite"></p>
+    </section>
     
     <!-- User Bookings Section (shown when logged in) -->
     <div id="userBookingsSection" style="display: none;">
@@ -402,9 +412,10 @@
   <script src="js/auth.js?v=wrapped2026"></script>
   <script src="js/user-bookings.js?v=5.1"></script>
   <script src="js/auth-ui.js"></script>
+  <script src="js/wallet-pass.js?v=20261207-wallet-polish"></script>
   <script src="js/opening-hours.js?v=inline-final20261207"></script>
   <!-- Final JS file with calendar + Firebase logic -->
-  <script defer src="js/booking.js?v=inline20261207"></script>
+  <script defer src="js/booking.js?v=mexicard20261209"></script>
 <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
 
 </body>
