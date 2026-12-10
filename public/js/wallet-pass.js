@@ -90,20 +90,19 @@
     button.disabled = add.disabled = true;
     status.textContent = popupStatus.textContent = 'Preparing your loyalty card…';
     try {
-      const response = await endpoint();
+      const response = await endpoint('?prepare=1');
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         throw Error(body.error || 'Could not prepare your card. Try again.');
       }
-      const blob = await response.blob();
+      const { token } = await response.json();
       if (request !== generation || !enabled) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url; anchor.download = 'mexi-cuts-loyalty-card.pkpass';
-      document.body.appendChild(anchor); anchor.click(); anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (typeof token !== 'string' || !token) throw Error('Could not prepare your card. Try again.');
+      // Navigate to the real HTTPS response so iOS receives the pass MIME type.
+      // Blob downloads can be displayed as raw ZIP text by in-app browsers.
+      window.location.assign(`https://us-central1-${firebase.app().options.projectId}.cloudfunctions.net/downloadWalletPass?ticket=${encodeURIComponent(token)}`);
       pendingInstallation = true; polls = 0;
-      status.textContent = popupStatus.textContent = 'Tap Add in Apple Wallet. We’ll confirm here when it’s connected.';
+      status.textContent = popupStatus.textContent = 'Tap Add in Apple Wallet. If it doesn’t open, open mexicuts.au in Safari, sign in and try again.';
       if (!dialog.open) dialog.showModal();
       render(); rememberDismissal(); schedulePoll();
     } catch (error) {

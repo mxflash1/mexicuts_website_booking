@@ -61,26 +61,13 @@ async function sendPassForClient(res, clientId) {
 
 const downloadWalletPass = onRequest(
   { region: 'us-central1', invoker: 'public', cors: true, secrets: PASS_SECRETS },
-  async (req, res) => {
-    if (req.method === 'OPTIONS') return res.status(204).send('');
-    if (req.method !== 'GET') return res.status(405).send('Method not allowed');
-    try {
-      const user = await requireFirebaseUser(req);
-      const db = admin.firestore();
-      const enrollment = (await db.collection('walletEnrollments').doc(user.uid).get()).data() || {};
-      if (req.query.status === '1') {
-        setNoStore(res);
-        const devices = enrollment.enabled ? await db.collection('walletRegistrations').where('clientId', '==', user.uid).limit(1).get() : null;
-        return res.json({ enabled: enrollment.enabled === true, installed: devices ? !devices.empty : false, promptVersion: enrollment.promptVersion || 0 });
-      }
-      if (!enrollment.enabled) return res.status(403).json({ error: 'A loyalty card invitation is not enabled for this account.' });
-      return await sendPassForClient(res, user.uid);
-    } catch (error) {
-      console.error('downloadWalletPass failed:', error.message);
-      const status = error.message === 'CLIENT_NOT_FOUND' ? 404 : error.message === 'UNAUTHENTICATED' ? 401 : 500;
-      return res.status(status).json({ error: status === 500 ? 'Wallet pass is not configured yet' : error.message });
-    }
-  }
+  require('./download').createDownloadHandler({
+    requireUser: requireFirebaseUser,
+    getEnrollment: async uid => (await admin.firestore().collection('walletEnrollments').doc(uid).get()).data() || {},
+    isInstalled: uid => hasPushRegistration(admin.firestore(), uid),
+    sendPass: sendPassForClient,
+    getSecret: () => process.env.WALLET_ACTION_SECRET
+  })
 );
 
 const walletPassWebService = onRequest(
