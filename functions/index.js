@@ -1,14 +1,15 @@
 const { canAccessBooking } = require('./customer-access');
-const functionsV1 = require('firebase-functions');
 const { cleanupSheet } = require('./booking-sheet-cleanup');
 const { uniqueVisitDates } = require('./leaderboard-visits');
-const admin = require('firebase-admin');
+const admin = require('./admin-sdk');
 const nodemailer = require('nodemailer');
 const twilio = require('twilio');
 const crypto = require('crypto');
 const { google } = require('googleapis');
 const { defineSecret } = require('firebase-functions/params');
 const { onRequest } = require('firebase-functions/v2/https');
+const { createAdminOnRequest } = require('./admin-access');
+const adminOnRequest = createAdminOnRequest(onRequest, () => admin.auth());
 const { onDocumentCreated, onDocumentDeleted, onDocumentUpdated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onTaskDispatched } = require('firebase-functions/v2/tasks');
@@ -633,6 +634,7 @@ exports.lookupBookingByPhone = onRequest(
 
     try {
       const requestUser = await getOptionalRequestUser(req);
+      if (!requestUser) return res.status(401).json({ success: false, message: 'Sign in to manage account bookings. For a guest booking, contact Mexi Cuts.' });
       const { phone } = req.body || {};
       if (!phone || typeof phone !== 'string') {
         res.status(400).json({ success: false, message: 'Missing phone number' });
@@ -687,7 +689,7 @@ exports.lookupBookingByPhone = onRequest(
 );
 
 // Customer endpoint: account bookings require ownership or a scoped Wallet token.
-// Legacy guest bookings retain the matching-phone fallback.
+// Guest bookings require a verified phone identity or scoped Wallet token.
 exports.cancelGuestBooking = onRequest(
   {
     region: 'us-central1',
@@ -748,7 +750,7 @@ exports.cancelGuestBooking = onRequest(
 );
 
 // Customer endpoint: move an upcoming booking to an available future slot.
-// Phone verification protects guest bookings; account bookings use the same
+// Verified phone identity protects guest bookings; account bookings use the same
 // path so slot release/reservation is always atomic.
 exports.rescheduleBooking = onRequest(
   {
@@ -1124,7 +1126,7 @@ exports.handleBookingStatusChange = onDocumentUpdated(
 
 // HTTP endpoint to rebuild bookedSlots collection from existing bookings.
 // Useful after changing how availability is tracked so old bookings still block slots.
-exports.rebuildBookedSlots = onRequest(
+exports.rebuildBookedSlots = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',
@@ -1257,7 +1259,7 @@ async function sendCancellationEmail(bookingData, bookingId) {
 }
 
 // HTTP test endpoint (Gen 2)
-exports.sendBookingEmail = onRequest(
+exports.sendBookingEmail = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GMAIL_USER, GMAIL_PASS],
@@ -1285,7 +1287,7 @@ exports.sendBookingEmail = onRequest(
 );
 
 // HTTP test endpoint for SMS (Gen 2)
-exports.sendTestSMS = onRequest(
+exports.sendTestSMS = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER],
@@ -1313,7 +1315,7 @@ exports.sendTestSMS = onRequest(
 );
 
 // HTTP test endpoint for Google Sheets backup (Gen 2)
-exports.testGoogleSheetsBackup = onRequest(
+exports.testGoogleSheetsBackup = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, GOOGLE_SHEET_ID],
@@ -1341,7 +1343,7 @@ exports.testGoogleSheetsBackup = onRequest(
 );
 
 // HTTP test endpoint for payment sheet auto-add (Gen 2)
-exports.testPaymentSheetAdd = onRequest(
+exports.testPaymentSheetAdd = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, PAYMENT_SHEET_ID, GMAIL_USER, GMAIL_PASS],
@@ -1605,7 +1607,7 @@ async function sendPaymentReminderEmail(booking, bookingId) {
 }
 
 // HTTP endpoint to update payment status (Gen 2)
-exports.updatePaymentStatus = onRequest(
+exports.updatePaymentStatus = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, PAYMENT_SHEET_ID],
@@ -1789,7 +1791,7 @@ async function updatePaymentDateInSheets(booking, paymentMethod, paymentDate) {
 // List unsettled rows from the payment sheet (rows where When Paid (B) is empty).
 // Used by the admin Payments tab as a fallback when Firestore booking docs are
 // missing/orphaned but the sheet still has the row.
-exports.listSheetUnsettledRows = onRequest(
+exports.listSheetUnsettledRows = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, PAYMENT_SHEET_ID],
@@ -1851,7 +1853,7 @@ exports.listSheetUnsettledRows = onRequest(
 );
 
 // Confirm a single sheet row by index — writes columns B (When Paid), D (Amount), E (Cash/Card).
-exports.confirmSheetRow = onRequest(
+exports.confirmSheetRow = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, PAYMENT_SHEET_ID],
@@ -1925,7 +1927,7 @@ exports.confirmSheetRow = onRequest(
 
 // Delete a payment sheet row by its row index. Used by the admin Payments tab
 // to clear orphaned sheet rows that have no matching Firestore booking.
-exports.deletePaymentSheetRow = onRequest(
+exports.deletePaymentSheetRow = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, PAYMENT_SHEET_ID],
@@ -1988,7 +1990,7 @@ exports.deletePaymentSheetRow = onRequest(
 
 // Delete a booking awaiting payment: removes the Firestore doc AND the
 // matching payment sheet row (matched by name + appointment date).
-exports.deletePaymentBooking = onRequest(
+exports.deletePaymentBooking = adminOnRequest(
   {
     region: 'us-central1',
     secrets: [GOOGLE_SHEETS_CREDENTIALS, PAYMENT_SHEET_ID],
@@ -2044,7 +2046,7 @@ exports.deletePaymentBooking = onRequest(
 );
 
 // HTTP endpoint to clear all pending payments
-exports.clearAllPendingPayments = onRequest(
+exports.clearAllPendingPayments = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',
@@ -2265,7 +2267,7 @@ exports.updateUserFrequencyStats = onSchedule(
 );
 
 // HTTP endpoint to fix missing user documents in Firestore
-exports.fixMissingUserDocuments = onRequest(
+exports.fixMissingUserDocuments = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',
@@ -2363,7 +2365,8 @@ exports.fixMissingUserDocuments = onRequest(
 );
 
 // HTTP endpoint to promote the barber owner account to admin (custom claim).
-// Only the owner account is allowed; compare a hash so the identifier is not exposed in source.
+// Only an existing owner admin can refresh the profile flag. Initial admin grants
+// must be provisioned using a trusted Admin SDK operator, never an email match.
 exports.promoteSelfToAdmin = onRequest(
   {
     region: 'us-central1',
@@ -2392,13 +2395,13 @@ exports.promoteSelfToAdmin = onRequest(
         return;
       }
 
-      const decoded = await admin.auth().verifyIdToken(idToken);
+      const decoded = await admin.auth().verifyIdToken(idToken, true);
       const uid = decoded.uid;
       const email = decoded.email || '';
 
       const emailHash = crypto.createHash('sha256').update(email).digest('hex');
 
-      if (emailHash !== OWNER_EMAIL_SHA256) {
+      if (decoded.admin !== true || emailHash !== OWNER_EMAIL_SHA256) {
         console.warn('promoteSelfToAdmin called by non-owner account:', email);
         res.status(403).json({ success: false, isAdmin: false, message: 'Not authorized' });
         return;
@@ -2465,7 +2468,7 @@ exports.deleteUserCompletely = onRequest(
         return;
       }
 
-      const decoded = await admin.auth().verifyIdToken(idToken);
+      const decoded = await admin.auth().verifyIdToken(idToken, true);
       if (!decoded.admin) {
         console.warn('deleteUserCompletely called by non-admin uid:', decoded.uid);
         res.status(403).json({ success: false, message: 'Not authorized' });
@@ -2532,7 +2535,7 @@ exports.deleteUserCompletely = onRequest(
 );
 
 // HTTP endpoint to fix user names that are set to "User" by pulling from booking history
-exports.fixUserNames = onRequest(
+exports.fixUserNames = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',
@@ -2612,7 +2615,7 @@ exports.fixUserNames = onRequest(
 );
 
 // HTTP endpoint to fix booking counts for all users
-exports.fixBookingCounts = onRequest(
+exports.fixBookingCounts = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',
@@ -2672,7 +2675,7 @@ exports.fixBookingCounts = onRequest(
 );
 
 // HTTP endpoint to debug a specific booking
-exports.debugBooking = onRequest(
+exports.debugBooking = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',
@@ -2733,7 +2736,7 @@ exports.debugBooking = onRequest(
 );
 
 // HTTP endpoint to manually trigger frequency stats update (for testing/admin use)
-exports.updateFrequencyStatsNow = onRequest(
+exports.updateFrequencyStatsNow = adminOnRequest(
   {
     region: 'us-central1',
     invoker: 'public',

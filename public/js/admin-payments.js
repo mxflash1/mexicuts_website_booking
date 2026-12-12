@@ -35,8 +35,13 @@ function customAlert(title, message) {
 const paymentCache = new Map();
 let paymentLoadSequence = 0;
 let sheetLoadSequence = 0;
+async function paymentAuthHeaders() {
+  const user = firebase.auth().currentUser;
+  if (!user) throw new Error('Sign in as admin to manage payments.');
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` };
+}
 async function paymentRequest(url, body) {
-  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const response = await fetch(url, { method: 'POST', headers: await paymentAuthHeaders(), body: JSON.stringify(body) });
   const text = await response.text();
   let data; try { data = JSON.parse(text); } catch { data = {}; }
   if (!response.ok || data.success === false) throw new Error(data.message || text || 'The request failed. Please try again.');
@@ -366,7 +371,7 @@ async function loadUnmatchedSheetRows() {
 
   const sequence = ++sheetLoadSequence;
   try {
-    const res = await fetch(LIST_SHEET_URL);
+    const res = await fetch(LIST_SHEET_URL, { headers: await paymentAuthHeaders() });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load sheet rows');
 
@@ -497,7 +502,7 @@ async function testPaymentSheetAdd() {
   setResult('loading', 'Testing… this may take a few seconds.');
 
   try {
-    const response = await fetch(`https://testpaymentsheetadd-tktzr4t4nq-uc.a.run.app?bookingId=${bookingId}`);
+    const response = await fetch(`https://testpaymentsheetadd-tktzr4t4nq-uc.a.run.app?bookingId=${encodeURIComponent(bookingId)}`, { headers: await paymentAuthHeaders() });
     const text = await response.text();
 
     if (response.ok) {

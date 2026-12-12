@@ -1,6 +1,6 @@
 'use strict';
 
-const admin = require('firebase-admin');
+const admin = require('../admin-sdk');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { sendFrequencyReminders } = require('./frequency-reminders');
 const { defineSecret } = require('firebase-functions/params');

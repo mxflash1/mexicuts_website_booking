@@ -37,8 +37,8 @@ async function loadClients() {
     allClients = [];
     usersSnapshot.forEach(doc => {
       allClients.push({
-        id: doc.id,
-        ...doc.data()
+        ...doc.data(),
+        id: doc.id
       });
     });
 
@@ -76,8 +76,13 @@ async function loadClients() {
   }
 }
 
-function escapeAttr(s) {
-  return String(s == null ? '' : s).replace(/'/g, "\\'").replace(/"/g, '&quot;');
+function clientEscapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function escapeAttr(value) {
+  // These values appear inside single-quoted inline JavaScript and HTML attributes.
+  // Encode JS delimiters first, then the HTML context (including ampersands).
+  return clientEscapeHtml(String(value ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r/g, '\\r').replace(/\n/g, '\\n'));
 }
 
 // Display clients in the list
@@ -115,19 +120,19 @@ function displayClients(clients) {
         <div class="list-card__row">
           <div style="flex:1; min-width:0;">
             <div class="list-card__title">
-              ${(client.name || 'Unknown').replace(/</g,'&lt;')}
+              ${clientEscapeHtml(client.name || 'Unknown')}
               ${isNew ? '<span class="badge badge--brand">New</span>' : ''}
-              <span class="badge ${badgeClass}" data-client-status>${status}</span>
+              <span class="badge ${badgeClass}" data-client-status>${clientEscapeHtml(status)}</span>
             </div>
             <div class="list-card__meta">
               <div class="list-card__meta-row">
-                <svg><use href="#i-phone"/></svg>${client.phone || 'No phone'}
+                <svg><use href="#i-phone"/></svg>${clientEscapeHtml(client.phone || 'No phone')}
               </div>
               <div class="list-card__meta-row">
                 <svg><use href="#i-calendar"/></svg>Joined ${joinDate}
               </div>
               <div class="list-card__meta-row">
-                <svg><use href="#i-list"/></svg>${client.bookingCount || 0} booking${(client.bookingCount || 0) === 1 ? '' : 's'}
+                <svg><use href="#i-list"/></svg>${clientEscapeHtml(client.bookingCount || 0)} booking${(client.bookingCount || 0) === 1 ? '' : 's'}
               </div>
             </div>
           </div>
@@ -308,7 +313,7 @@ function showClientModal(client, bookings, walletConnection) {
         <div class="modal__head">
           <h3 class="modal__title">
             <svg><use href="#i-users"/></svg>
-            ${(client.name || 'Client').replace(/</g,'&lt;')}
+            ${clientEscapeHtml(client.name || 'Client')}
           </h3>
           <button type="button" class="modal__close" aria-label="Close" onclick="closeClientModal()">
             <svg><use href="#i-x"/></svg>
@@ -318,7 +323,7 @@ function showClientModal(client, bookings, walletConnection) {
         <div class="stats-grid" style="margin-bottom: var(--space-5);">
           <div class="stat-card">
             <svg class="stat-card__icon"><use href="#i-phone"/></svg>
-            <div class="stat-number" style="font-size: var(--text-md);">${client.phone || 'N/A'}</div>
+            <div class="stat-number" style="font-size: var(--text-md);">${clientEscapeHtml(client.phone || 'N/A')}</div>
             <div class="stat-label">Phone</div>
           </div>
           <div class="stat-card">
@@ -487,11 +492,11 @@ async function loadPendingClients() {
           <div class="list-card__row">
             <div style="flex:1; min-width:0;">
               <div class="list-card__title">
-                ${(client.name || 'Unknown').replace(/</g,'&lt;')}
+                ${clientEscapeHtml(client.name || 'Unknown')}
                 <span class="badge badge--warning">Pending</span>
               </div>
               <div class="list-card__meta">
-                <div class="list-card__meta-row"><svg><use href="#i-phone"/></svg>${client.phone || 'No phone'}</div>
+                <div class="list-card__meta-row"><svg><use href="#i-phone"/></svg>${clientEscapeHtml(client.phone || 'No phone')}</div>
                 <div class="list-card__meta-row"><svg><use href="#i-calendar"/></svg>Joined ${joinDate}</div>
               </div>
             </div>
@@ -532,8 +537,8 @@ async function editClient(clientId) {
     const client = clientDoc.data();
 
     // Show edit modal
-    const safeName = (client.name || '').replace(/"/g, '&quot;');
-    const safePhone = (client.phone || '').replace(/"/g, '&quot;');
+    const safeName = clientEscapeHtml(client.name);
+    const safePhone = clientEscapeHtml(client.phone);
     const modalHTML = `
       <div id="editClientModal" class="modal" style="display:block;" role="dialog" aria-modal="true">
         <div class="modal-content">

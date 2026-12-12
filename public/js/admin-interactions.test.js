@@ -21,7 +21,7 @@ function setup(files) {
     location:{search:'',reload(){calls.reloads++;}},addEventListener(){},
     fetch:async(url,options)=>{calls.requests.push({url,options});if(fetchGate)return fetchGate.promise;return {ok:true,text:async()=>'{"success":true}',json:async()=>({success:true,rows:[]})};},
     firebaseConfigManager:{loadConfig:async()=>({projectId:'test'})},
-    firebase:{initializeApp(){},firestore:()=>db},
+    firebase:{initializeApp(){},firestore:()=>db,auth:()=>({currentUser:{getIdToken:async()=> 'test-token'}})},
     AdminAvailabilityManager:class{constructor(){this.config={businessHours:{},blockedTimes:{}};}async loadConfig(){}generateAdminForm(){return '';}setupEventListeners(){}initializeBlockedDates(){}initializeBlockedTimes(){}isDateBlocked(){return false;}getHoursForDate(){return {enabled:false};}},
     FullCalendar:{Calendar:class {constructor(el,options){this.events=new Map(options.events.filter(e=>e.id).map(e=>[e.id,e]));sandbox.calendar=this;}render(){}getEventById(id){return this.events.has(id)?{remove:()=>this.events.delete(id)}:null;}addEvent(event){this.events.set(event.id,event);}}}
   };
@@ -294,4 +294,20 @@ test('repeated submission creates only one booking while the selected account is
  assert.equal(h.calls.writes.filter(call=>call.name==='bookings').length,1);
  gate.resolve();await first;
  assert.equal(h.records.bookings.size,1);assert.equal(h.records.bookedSlots.size,1);
+});
+
+test('untrusted profile fields render as text and cannot inject inline admin actions', async()=>{
+ const h=setup(['admin-clients.js']);
+ const payload="\\');globalThis.profileInjected=true;//&#39;<img src=x onerror=alert(1)>";
+ h.context.malicious=payload;
+ h.run('displayClients([{id:"c1",name:malicious,phone:malicious,accountStatus:malicious,bookingCount:malicious}])');
+ assert.equal(h.document.querySelector('#clientsList img'),null);
+ assert.ok(h.document.querySelector('#clientsList').textContent.includes(payload));
+ h.context.deleteClient=(id,name)=>{assert.equal(id,'c1');assert.equal(name,payload);};
+ h.run(h.document.querySelector('#clientsList .btn-danger').getAttribute('onclick'));
+ assert.equal(h.context.profileInjected,undefined);
+});
+test('payment requests attach the signed-in Firebase token',async()=>{
+ const h=setup(['admin-payments.js']);await h.run('paymentRequest("https://example.test", {})');
+ assert.equal(h.calls.requests[0].options.headers.Authorization,'Bearer test-token');
 });
