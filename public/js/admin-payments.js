@@ -56,7 +56,7 @@ function updatePaymentRow(id, changes) {
 }
 function removePaymentRow(id) {
   paymentCache.delete(id);
-  AdminActions.removeRows('data-payment-id', id, 'pendingPaymentsList', 'All paid up');
+  AdminActions.removeRows('data-payment-id', id, 'pendingPaymentsList', 'No outstanding booking payments');
   const count = document.getElementById('pendingPaymentsCount');
   if (count) count.textContent = paymentCache.size;
 }
@@ -111,7 +111,7 @@ async function loadPendingPayments() {
     bookingsSnapshot.forEach(doc => {
       const data = doc.data();
       const status = data.status || 'approved';
-      if (status !== 'approved') return;
+      if (status !== 'approved' || data.attendanceStatus === 'no-show') return;
       const apptDate = parseTimeSlot(data.timeSlot);
       if (!apptDate) return;
       if (apptDate > now) return; // Brisbane appointments that have already happened
@@ -128,8 +128,8 @@ async function loadPendingPayments() {
       paymentsList.innerHTML = `
         <div class="empty-state">
           <svg class="empty-state__icon"><use href="#i-check"/></svg>
-          <div class="empty-state__title">All paid up</div>
-          <div class="empty-state__hint">No pending payments — every booking has been settled.</div>
+          <div class="empty-state__title">No outstanding booking payments</div>
+          <div class="empty-state__hint">No outstanding payments found in booking records. Check sheet reconciliation below for any separate entries.</div>
         </div>
       `;
       const countElement = document.getElementById('pendingPaymentsCount');
@@ -205,6 +205,7 @@ function renderPayment(payment) {
             </button>
           </div>
 
+          <button class="btn btn-secondary btn-block" type="button" onclick="AdminPresentation.toggleNoShow('${payment.id}', this)">${payment.attendanceStatus === 'no-show' ? 'Undo no-show' : 'Mark no-show'}</button>
           ${!hasPaymentMethod ? `
             <div class="text-tertiary" style="font-size: var(--text-sm); margin-top: var(--space-3); margin-bottom: var(--space-2);">Step 1 · Select payment method</div>
             <div class="btn-row">
@@ -358,6 +359,7 @@ function reconcilePaymentRows(rows, bookings) {
     const duplicates = rows.filter(r => key(r.who, r.whenCut) === identity);
     if (matches.length !== 1 || duplicates.length !== 1) return {...row, matchStatus:'review', reason:'Multiple rows or bookings share this customer and date. Check before recording payment.'};
     const booking = matches[0];
+    if (booking.attendanceStatus === 'no-show') return {...row, matchStatus:'no-show'};
     if (booking.paymentStatus === 'paid' || (booking.status || 'approved') !== 'approved') return {...row, matchStatus:'review', reason:'A booking exists, but its payment or booking status differs from the sheet.'};
     const amount = Number(String(row.amount).replace(/[$,\s]/g,''));
     if (!Number.isFinite(amount) || amount !== Number(booking.price ?? 20)) return {...row, matchStatus:'review', reason:'A booking exists, but the amounts differ. Check before recording payment.'};
@@ -382,13 +384,13 @@ async function loadUnmatchedSheetRows() {
     const bookings = [];
     snapshot.forEach(doc => bookings.push({id: doc.id, ...doc.data()}));
     const rows = reconcilePaymentRows(Array.isArray(data.rows) ? data.rows : [], bookings)
-      .filter(row => row.matchStatus !== 'matched');
+      .filter(row => !['matched', 'no-show'].includes(row.matchStatus));
     if (rows.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <svg class="empty-state__icon"><use href="#i-check"/></svg>
           <div class="empty-state__title">No unmatched sheet rows</div>
-          <div class="empty-state__hint">Unpaid sheet rows match existing bookings.</div>
+          <div class="empty-state__hint">No separate sheet payments need attention.</div>
         </div>
       `;
       return;

@@ -80,12 +80,28 @@ test('client detail loading appears synchronously and closing prevents a late re
  assert.match(h.document.getElementById('clientDetailsModal').textContent,/Loading client details/);h.run('closeClientModal()');await action;assert.equal(h.document.getElementById('clientDetailsModal'),null);
 });
 
+test('no-show clears payments immediately and after reload while preserving the booking and payment fields', async()=>{
+ const h=setup(['admin-payments.js','admin-redesign.js']);h.records.bookings.set('b1',{...booking(),paymentStatus:'pending',paymentMethod:'cash'});await h.run('loadPendingPayments()');
+ const action=h.run("AdminPresentation.toggleNoShow('b1')");assert.match(h.document.querySelector('[data-payment-id]').textContent,/Updating attendance/);await flush();
+ await h.run("AdminPresentation.toggleNoShow('b1')");assert.equal(h.calls.writes.length,0);h.document.getElementById('confirmOk').onclick();await action;
+ assert.equal(h.calls.writes.length,1);assert.deepEqual(Object.keys(h.calls.writes[0].data).sort(),['attendanceBeforeNoShow','attendanceStatus']);assert.equal(h.records.bookings.get('b1').paymentStatus,'pending');assert.equal(h.records.bookings.get('b1').status,'approved');assert.equal(h.records.bookings.get('b1').attendanceStatus,'no-show');assert.equal(h.records.bookings.get('b1').paymentMethod,'cash');assert.equal(h.document.querySelector('[data-payment-id]'),null);assert.equal(h.document.getElementById('pendingPaymentsCount').textContent,'0');
+ await h.run('loadPendingPayments()');assert.equal(h.document.querySelector('[data-payment-id]'),null);assert.match(h.document.getElementById('pendingPaymentsList').textContent,/No outstanding booking payments/);
+ const undo=h.run("AdminPresentation.toggleNoShow('b1')");await flush();h.document.getElementById('confirmOk').onclick();await undo;assert.equal(h.records.bookings.get('b1').attendanceStatus,null);await h.run('loadPendingPayments()');assert.ok(h.document.querySelector('[data-payment-id]'));
+});
+test('no-show cancellation and failed writes preserve attendance and allow retry',async()=>{
+ const h=setup(['admin-payments.js','admin-redesign.js']);h.records.bookings.set('b1',booking());await h.run('loadPendingPayments()');const cancel=h.run("AdminPresentation.toggleNoShow('b1')");await flush();h.document.getElementById('confirmCancel').onclick();await cancel;assert.equal(h.calls.writes.length,0);
+ const gate=deferred();h.gateWrites(gate);const action=h.run("AdminPresentation.toggleNoShow('b1')");await flush();h.document.getElementById('confirmOk').onclick();await flush();gate.reject(Error('Offline'));await action;assert.equal(h.records.bookings.get('b1').attendanceStatus,undefined);assert.equal(h.document.querySelector('[data-payment-id] button').disabled,false);
+});
+
+
 test('sheet reconciliation distinguishes matches, missing records, duplicates and conflicts',()=>{
  const h=setup(['admin-payments.js']);
  h.context.rows=[{who:' Test  Client ',whenCut:'1 December 2026',amount:'$20'}];
  h.context.bookings=[{name:'test client',timeSlot:'2026-12-01 12:00 PM',price:20,status:'approved'}];
  assert.equal(h.run('reconcilePaymentRows(rows,bookings)[0].matchStatus'),'matched');
  assert.equal(h.run('reconcilePaymentRows(rows,[])[0].matchStatus'),'missing');
+ assert.equal(h.run("reconcilePaymentRows(rows,[{...bookings[0],attendanceStatus:'no-show'}])[0].matchStatus"),'no-show');
+ assert.equal(h.run("reconcilePaymentRows(rows,[...bookings,{...bookings[0],attendanceStatus:'no-show'}])[0].matchStatus"),'review');
  assert.equal(h.run('reconcilePaymentRows([...rows,...rows],bookings)[0].matchStatus'),'review');
  assert.equal(h.run('reconcilePaymentRows(rows,[...bookings,...bookings])[0].matchStatus'),'review');
  assert.equal(h.run("reconcilePaymentRows(rows,[{...bookings[0],paymentStatus:'paid'}])[0].matchStatus"),'review');
@@ -97,6 +113,7 @@ test('outstanding bookings older than 30 days remain visible; future and settled
  h.records.bookings.set('old',{...booking(),timeSlot:'2020-01-01 12:00 PM'});
  h.records.bookings.set('future',{...booking(),timeSlot:'2099-01-01 12:00 PM'});
  h.records.bookings.set('paid',{...booking(),paymentStatus:'paid',paymentMethod:'cash'});
+ h.records.bookings.set('absent',{...booking(),attendanceStatus:'no-show'});
  await h.run('loadPendingPayments()');
  assert.equal(h.document.querySelectorAll('[data-payment-id]').length,1);
  assert.equal(h.document.querySelector('[data-payment-id]').dataset.paymentId,'old');
@@ -108,12 +125,16 @@ test('sheet UI hides verified matches, labels conflicts, and fails closed on dat
  await h.run('loadUnmatchedSheetRows()');
  const el=h.document.getElementById('unmatchedSheetRowsList');
  assert.doesNotMatch(el.textContent,/Test client/);assert.match(el.textContent,/Missing client/);assert.match(el.textContent,/No matching booking/);
+ h.records.bookings.get('b1').attendanceStatus='no-show';await h.run('loadUnmatchedSheetRows()');assert.doesNotMatch(el.textContent,/Test client/);
+ delete h.records.bookings.get('b1').attendanceStatus;
  h.records.bookings.get('b1').paymentStatus='paid';await h.run('loadUnmatchedSheetRows()');
  assert.match(el.textContent,/Needs review/);
  assert.equal(el.querySelector('.list-card').querySelector('button'),null);
  h.context.db={collection(){throw Error('Offline');}};await h.run('loadUnmatchedSheetRows()');
  assert.match(el.textContent,/Couldn't load sheet rows/);assert.equal(el.querySelector('button'),null);
 });
+
+
 
 
 test('client wallet errors are visible and controls recover without claiming installation', async () => {
