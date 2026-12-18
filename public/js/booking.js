@@ -420,19 +420,6 @@ async function initializeFirebase() {
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  const navLogo = document.getElementById("navLogo");
-  if (!navLogo) return;
-
-  const bulldogFrames = ["images/lil_logo_opened.png?v=2", "images/lil_logo_closed.png?v=2"];
-  let i = 0;
-
-  setInterval(() => {
-    i = (i + 1) % bulldogFrames.length;
-    navLogo.src = bulldogFrames[i];
-  }, 1000);
-});
-
 document.addEventListener("DOMContentLoaded", async () => {
   // Initialize Firebase first
   const firebaseInitialized = await initializeFirebase();

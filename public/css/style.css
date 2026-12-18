@@ -311,10 +311,11 @@ footer {
   }
   
 .nav-logo {
-  height: 100px;
+  width: auto;
+  height: 80px;
+  flex-shrink: 0;
   margin-right: auto;
   margin-left: 10px;
-  cursor: pointer;
 }
 
 .reschedule-modal {
@@ -599,15 +600,20 @@ footer {
    ========================================== */
 
 @media (max-width: 768px) {
-  /* Hide nav logo on mobile */
   .nav-logo {
-    display: none;
+    height: 46px;
+    margin-left: 4px;
   }
 
   /* Mobile Header & Navigation */
   header {
     padding: 15px 10px;
-    justify-content: center;
+    gap: 12px;
+    justify-content: space-between;
+  }
+
+  header nav {
+    min-width: 0;
   }
 
   nav ul {
