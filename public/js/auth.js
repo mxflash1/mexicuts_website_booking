@@ -77,32 +77,18 @@ class AuthManager {
           // User has Auth account but no Firestore document - create it
           console.warn('⚠️ User missing Firestore document, creating it...');
           
-          // Count existing bookings with this phone number
-          const bookingsSnapshot = await this.db.collection('bookings')
-            .where('phone', '==', phone)
-            .get();
-          
-          // Create user document
-          await this.db.collection('users').doc(user.uid).set({
-            phone: phone,
-            name: user.displayName || phone,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-            bookingCount: bookingsSnapshot.size
+          // Signup writes the named profile. Recover interrupted signups
+          // without overwriting a profile created while this read was pending.
+          if (this.signingUp) return;
+          await this.db.runTransaction(async tx => {
+            const ref = this.db.collection('users').doc(user.uid);
+            if (!(await tx.get(ref)).exists) tx.set(ref, {
+              phone, name: user.displayName || phone,
+              createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+              bookingCount: 0, accountStatus: 'pending'
+            });
           });
-          
-          // Link existing bookings to this user
-          const linkPromises = [];
-          bookingsSnapshot.forEach(doc => {
-            linkPromises.push(
-              this.db.collection('bookings').doc(doc.id).update({
-                userId: user.uid
-              })
-            );
-          });
-          await Promise.all(linkPromises);
-          
-          console.log(`✅ Created missing Firestore document and linked ${bookingsSnapshot.size} bookings`);
-          
+
           // Now load the newly created profile
           const newUserDoc = await this.db.collection('users').doc(user.uid).get();
           if (newUserDoc.exists) {
@@ -143,6 +129,7 @@ class AuthManager {
       const email = this.phoneToEmail(formattedPhone);
       
       // Create Firebase Auth account
+      this.signingUp = true;
       const userCredential = await this.auth.createUserWithEmailAndPassword(email, password);
       const user = userCredential.user;
       
@@ -159,8 +146,7 @@ class AuthManager {
       
       console.log('✅ User profile created in Firestore');
       
-      // Link existing bookings to this user
-      await this.linkExistingBookings(user.uid, formattedPhone);
+      await this.handleAuthStateChange(user);
       
       return { success: true, user: user };
     } catch (error) {
@@ -175,6 +161,8 @@ class AuthManager {
       }
       
       return { success: false, error: message };
+    } finally {
+      this.signingUp = false;
     }
   }
 
@@ -260,57 +248,6 @@ class AuthManager {
     } catch (error) {
       console.error('❌ Logout error:', error);
       return { success: false, error: error.message };
-    }
-  }
-
-  // Link existing bookings to user account
-  async linkExistingBookings(userId, phone) {
-    try {
-      console.log(`🔗 Linking existing bookings for phone: ${phone}`);
-      
-      // Format phone in both possible formats
-      const phoneFormats = [
-        phone,
-        formatPhoneNumber(phone), // International format
-      ];
-      
-      // Get all bookings
-      const allBookings = await this.db.collection('bookings').get();
-      
-      let linkedCount = 0;
-      const batch = this.db.batch();
-      
-      allBookings.forEach(doc => {
-        const booking = doc.data();
-        
-        // Check if this booking matches the user's phone number
-        if (phoneFormats.includes(booking.phone) || phoneFormats.includes(formatPhoneNumber(booking.phone))) {
-          // Link this booking to the user
-          batch.update(doc.ref, {
-            userId: userId,
-            linkedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-          linkedCount++;
-        }
-      });
-      
-      // Commit all updates at once
-      if (linkedCount > 0) {
-        await batch.commit();
-        console.log(`✅ Linked ${linkedCount} existing bookings to user account`);
-        
-        // Update user's booking count
-        await this.db.collection('users').doc(userId).update({
-          bookingCount: linkedCount
-        });
-      } else {
-        console.log('ℹ️ No existing bookings found for this phone number');
-      }
-      
-      return linkedCount;
-    } catch (error) {
-      console.error('❌ Error linking existing bookings:', error);
-      return 0;
     }
   }
 

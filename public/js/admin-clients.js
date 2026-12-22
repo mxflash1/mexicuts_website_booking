@@ -10,6 +10,79 @@ function clientLoadingModal(id, closeFunction, message) {
 }
 
 
+// A phone entered at signup isn't verified. Only an admin may grant access.
+function clientPhones(phone) {
+  const local = String(phone || '').replace(/\D/g, '').replace(/^61/, '0');
+  if (!/^0\d{9}$/.test(local)) return [];
+  return [...new Set([phone, local, '61' + local.slice(1), '+61' + local.slice(1)])];
+}
+
+function guestMatch(client, booking) {
+  const name = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return !booking.userId && clientPhones(client.phone).includes(booking.phone)
+    && !!name(client.name) && name(client.name) === name(booking.name);
+}
+
+async function clientBookings(client) {
+  const bookings = window.db.collection('bookings');
+  const phones = clientPhones(client.phone);
+  const [owned, candidates] = await Promise.all([
+    bookings.where('userId', '==', client.id).get(),
+    phones.length ? window.db.collection('bookings').where('phone', 'in', phones).get() : { docs: [] }
+  ]);
+  const guests = candidates.docs.filter(doc => guestMatch(client, doc.data()));
+  return { owned: owned.docs, guests };
+}
+
+function bookingSummary(client) {
+  return client.bookingCount + ' booking' + (client.bookingCount === 1 ? '' : 's')
+    + (client.guestCount ? ' · ' + client.guestCount + ' unlinked' : '');
+}
+
+function updateClientCounts(id, total, guests) {
+  const cached = allClients.find(c => c.id === id);
+  const counts = { bookingCount: total, guestCount: guests };
+  if (cached) Object.assign(cached, counts);
+  AdminActions.rows('data-client-id', id).forEach(row => {
+    const summary = row.querySelector('[data-booking-summary]');
+    if (summary) summary.textContent = bookingSummary(counts);
+    const link = row.querySelector('[data-link-guests]');
+    if (link) {
+      link.hidden = !guests || cached?.accountStatus !== 'approved';
+      link.style.display = link.hidden ? 'none' : '';
+    }
+  });
+}
+
+async function approveWithBookings(id, linkOnly) {
+  const ref = window.db.collection('users').doc(id);
+  const profile = await ref.get();
+  if (!profile.exists) throw new Error('Client no longer exists.');
+  const client = { ...profile.data(), id };
+  const { owned, guests } = await clientBookings(client);
+  const link = guests.length && window.confirm(
+    `Have you verified that ${client.name} controls ${client.phone}?\n\nLink ${guests.length} matching guest booking(s) to this account? This grants access to appointment details, cancellation and rescheduling.\n\n` +
+    (linkOnly ? 'Cancel leaves bookings unchanged.' : 'Cancel approves the account without linking bookings.'));
+  if (linkOnly && !link) return false;
+  const count = owned.length + (link ? guests.length : 0);
+  await window.db.runTransaction(async tx => {
+    const current = await tx.get(ref);
+    if (!current.exists || current.data().phone !== client.phone || current.data().name !== client.name ||
+        (linkOnly && current.data().accountStatus !== 'approved')) {
+      throw new Error('Client changed. Refresh before linking.');
+    }
+    if (link) {
+      const fresh = await Promise.all(guests.map(doc => tx.get(doc.ref)));
+      if (fresh.some(doc => !doc.exists || !guestMatch(client, doc.data()))) {
+        throw new Error('Bookings changed. Refresh before linking.');
+      }
+      guests.forEach(doc => tx.update(doc.ref, { userId: id, linkedAt: firebase.firestore.FieldValue.serverTimestamp() }));
+    }
+    tx.update(ref, { accountStatus: 'approved', bookingCount: count });
+  });
+  return { total: owned.length + guests.length, guests: link ? 0 : guests.length };
+}
+
 // Load clients from Firestore
 async function loadClients() {
   const clientsList = document.getElementById('clientsList');
@@ -31,15 +104,27 @@ async function loadClients() {
     console.log('📋 Loading clients from Firestore...');
     if (AdminActions.hasPending('client:')) return;
     const loadVersion = AdminActions.version('clients');
-    const usersSnapshot = await window.db.collection('users').get();
+    const [usersSnapshot, bookings] = await Promise.all([
+      window.db.collection('users').get(), window.db.collection('bookings').get()
+    ]);
+    const owned = new Map(), guests = new Map();
+    bookings.forEach(doc => {
+      const b = doc.data();
+      if (b.userId) owned.set(b.userId, (owned.get(b.userId) || 0) + 1);
+      else if (b.phone) {
+        if (!guests.has(b.phone)) guests.set(b.phone, []);
+        guests.get(b.phone).push(b);
+      }
+    });
     
     if (loadVersion !== AdminActions.version('clients')) return;
     allClients = [];
     usersSnapshot.forEach(doc => {
-      allClients.push({
-        ...doc.data(),
-        id: doc.id
-      });
+      const client = { ...doc.data(), id: doc.id };
+      client.guestCount = clientPhones(client.phone).flatMap(phone => guests.get(phone) || [])
+        .filter(b => guestMatch(client, b)).length;
+      client.bookingCount = (owned.get(doc.id) || 0) + client.guestCount;
+      allClients.push(client);
     });
 
     // Sort by creation date (newest first)
@@ -132,13 +217,14 @@ function displayClients(clients) {
                 <svg><use href="#i-calendar"/></svg>Joined ${joinDate}
               </div>
               <div class="list-card__meta-row">
-                <svg><use href="#i-list"/></svg>${clientEscapeHtml(client.bookingCount || 0)} booking${(client.bookingCount || 0) === 1 ? '' : 's'}
+                <svg><use href="#i-list"/></svg><span data-booking-summary>${clientEscapeHtml(bookingSummary(client))}</span>
               </div>
             </div>
           </div>
         </div>
         <div class="list-card__actions">
           <button class="btn btn-quiet btn-sm" type="button" onclick="viewClientDetails('${safeId}')">View</button>
+          <button data-link-guests ${client.guestCount && client.accountStatus === 'approved' ? '' : 'hidden style="display:none"'} class="btn btn-quiet btn-sm" type="button" onclick="setClientStatus('${safeId}', 'approved', true)">Link bookings</button>
           <button class="btn btn-ghost btn-sm" type="button" onclick="editClient('${safeId}')">Edit</button>
           ${`<button ${status === 'approved' ? 'hidden style="display:none"' : ''} class="btn btn-success btn-sm" type="button" onclick="approveClient('${safeId}')">Approve</button>`}
           ${`<button ${status === 'rejected' ? 'hidden style="display:none"' : ''} class="btn btn-quiet btn-sm" type="button" onclick="rejectClient('${safeId}')">Reject</button>`}
@@ -187,38 +273,10 @@ async function viewClientDetails(clientId) {
 
     const client = { ...clientDoc.data(), id: clientId };
 
-    // Query by both userId AND phone to catch all bookings for this person
-    // (covers logged-in bookings, legacy bookings, and same-phone guest bookings).
-    const [byUserId, byPhone] = await Promise.all([
-      window.db.collection('bookings').where('userId', '==', clientId).get(),
-      client.phone
-        ? window.db.collection('bookings').where('phone', '==', client.phone).get()
-        : Promise.resolve({ docs: [] })
-    ]);
-
-    // Merge and deduplicate by document ID
-    const seen = new Set();
-    const bookings = [];
-    [...byUserId.docs, ...byPhone.docs].forEach(doc => {
-      if (!seen.has(doc.id)) {
-        seen.add(doc.id);
-        bookings.push({ id: doc.id, ...doc.data() });
-      }
-    });
-
-    // Sort bookings by date
-    bookings.sort((a, b) => {
-      return new Date(b.timeSlot) - new Date(a.timeSlot);
-    });
-
-    // Sync stored bookingCount to match live query so the card stays accurate
-    if ((client.bookingCount || 0) !== bookings.length) {
-      window.db.collection('users').doc(clientId).update({ bookingCount: bookings.length })
-        .catch(err => console.warn('Could not sync bookingCount:', err));
-      // Also update the local cache so the card reflects it immediately
-      const cached = allClients.find(c => c.id === clientId);
-      if (cached) cached.bookingCount = bookings.length;
-    }
+    const { owned, guests } = await clientBookings(client);
+    const bookings = [...owned, ...guests].map(doc => ({ ...doc.data(), id: doc.id }));
+    if (request !== clientDetailsRequest) return;
+    updateClientCounts(clientId, bookings.length, guests.length);
 
     // Load the one-to-one Wallet pass identity and any device registrations.
     // These collections are admin-readable and Cloud-Functions-write-only.
@@ -334,7 +392,7 @@ function showClientModal(client, bookings, walletConnection) {
           <div class="stat-card">
             <svg class="stat-card__icon"><use href="#i-list"/></svg>
             <div class="stat-number">${bookings.length}</div>
-            <div class="stat-label">Total bookings</div>
+            <div class="stat-label">Total bookings${bookings.some(b => !b.userId) ? ' · ' + bookings.filter(b => !b.userId).length + ' unlinked' : ''}</div>
           </div>
         </div>
 
@@ -683,16 +741,27 @@ async function deleteClient(clientId, clientName) {
   });
 }
 
-// Update both visible lists without a blocking alert or another collection read.
-async function setClientStatus(clientId, accountStatus) {
+async function setClientStatus(clientId, accountStatus, linkOnly = false) {
   const rows = AdminActions.rows('data-client-id', clientId);
   return AdminActions.run('client:' + clientId, rows, accountStatus === 'approved' ? 'Approving client…' : 'Rejecting client…', async () => {
     AdminActions.invalidate('clients');
-    await window.db.collection('users').doc(clientId).update({ accountStatus });
+    let counts;
+    if (accountStatus === 'approved') {
+      counts = await approveWithBookings(clientId, linkOnly);
+      if (!counts) {
+        AdminActions.notify('No bookings linked.');
+        rows.forEach(row => AdminActions.status(row, 'No bookings linked.'));
+        return;
+      }
+    } else {
+      await window.db.collection('users').doc(clientId).update({ accountStatus });
+    }
     AdminActions.invalidate('clients');
     const cached = allClients.find(client => client.id === clientId);
     if (cached) cached.accountStatus = accountStatus;
     rows.forEach(row => {
+    if (counts) updateClientCounts(clientId, counts.total, counts.guests);
+    else if (cached) updateClientCounts(clientId, cached.bookingCount, cached.guestCount);
       if (row.closest('#pendingClientsList')) { row.remove(); return; }
       const badge = row.querySelector('[data-client-status]');
       if (badge) { badge.textContent = accountStatus; badge.className = 'badge ' + (accountStatus === 'approved' ? 'badge--success' : 'badge--danger'); }
@@ -702,11 +771,11 @@ async function setClientStatus(clientId, accountStatus) {
         if (action.startsWith('approveClient(')) { button.hidden = accountStatus === 'approved'; button.style.display = button.hidden ? 'none' : ''; }
         if (action.startsWith('rejectClient(')) { button.hidden = accountStatus === 'rejected'; button.style.display = button.hidden ? 'none' : ''; }
       });
-      AdminActions.status(row, 'Client ' + accountStatus + '.');
+      AdminActions.status(row, linkOnly ? 'Bookings linked.' : 'Client ' + accountStatus + '.');
     });
     const pending = document.getElementById('pendingClientsList');
     if (pending && !pending.querySelector('[data-client-id]')) pending.innerHTML = '<div class="empty-state"><div class="empty-state__title">All caught up</div></div>';
-    AdminActions.notify('Client ' + accountStatus + '.');
+    AdminActions.notify(linkOnly ? 'Bookings linked.' : 'Client ' + accountStatus + '.');
   });
 }
 const approveClient = clientId => setClientStatus(clientId, 'approved');

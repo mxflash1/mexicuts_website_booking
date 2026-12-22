@@ -164,7 +164,7 @@ async function handleSignup(event) {
       
       // Show success message
       const successDiv = document.getElementById('signupSuccess');
-      successDiv.textContent = '✅ Account created! Linking your existing bookings...';
+      successDiv.textContent = '✅ Account created! Your barber can link previous bookings after verifying your details.';
       successDiv.style.display = 'block';
       
       // Wait a moment then close modal

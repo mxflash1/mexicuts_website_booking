@@ -14,8 +14,13 @@ function setup(files) {
   const snapshot = docs => ({ docs, empty: !docs.length, size: docs.length, forEach: fn => docs.forEach(fn) });
   const db = { collection(name) {
     const filters=[];
-    const query={where(...filter){filters.push(filter);return query;},async get(){calls.reads.push(name);return snapshot([...records[name]||[]].filter(([id,data])=>filters.every(([field,op,val])=>op==='in'?val.includes(data[field]):data[field]===val)).map(([id,data])=>({id,data:()=>({...data})})));},doc(id='new-booking'){return {id, async set(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;records[name].set(id,{...data});}, async get(){const data=records[name]?.get(id);return {exists:!!data,data:()=>data};},async update(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;Object.assign(records[name].get(id),data);},async delete(){calls.writes.push({name,id,deleted:true});if(writeGate)await writeGate.promise;records[name]?.delete(id);}};}};return query;
+    const query={where(...filter){filters.push(filter);return query;},async get(){calls.reads.push(name);return snapshot([...records[name]||[]].filter(([id,data])=>filters.every(([field,op,val])=>op==='in'?val.includes(data[field]):data[field]===val)).map(([id,data])=>({id,ref:query.doc(id),data:()=>({...data})})));},doc(id='new-booking'){return {id, async set(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;records[name].set(id,{...data});}, async get(){const data=records[name]?.get(id);return {exists:!!data,data:()=>data};},async update(data){calls.writes.push({name,id,data});if(writeGate)await writeGate.promise;Object.assign(records[name].get(id),data);},async delete(){calls.writes.push({name,id,deleted:true});if(writeGate)await writeGate.promise;records[name]?.delete(id);}};}};return query;
   }};
+  db.runTransaction = async callback => {
+    const writes = [];
+    await callback({get: ref => ref.get(), update: (ref,data) => writes.push(() => ref.update(data))});
+    await Promise.all(writes.map(write => write()));
+  };
   const sandbox={document,console:{log(){},warn(){},error(){}},Intl,Date,Map,Set,Promise,URLSearchParams,db,innerWidth:390,innerHeight:844,isAdmin:true,
     setTimeout(fn,ms){calls.timers.push({fn,ms});return calls.timers.length;},clearTimeout(){},requestAnimationFrame(){},
     location:{search:'',reload(){calls.reloads++;}},addEventListener(){},
@@ -61,11 +66,11 @@ test('edited price is saved before payment method without blur-triggered submiss
  const input=h.document.getElementById('price-b1');assert.equal(input.getAttribute('onchange'),null);input.value='35';await h.run("setPaymentMethod('b1','cash')");
  assert.equal(h.calls.writes[0].data.price,35);assert.equal(h.records.bookings.get('b1').price,35);
 });
-test('client approval removes pending row and updates client list without another read',async()=>{
+test('client approval removes pending row and refreshes ownership without reloading clients',async()=>{
  const h=setup(['admin-clients.js']);h.records.users.set('c1',{name:'Test',accountStatus:'pending'});await h.run('loadClients()');await h.run('loadPendingClients()');
  const gate=deferred();h.gateWrites(gate);const action=h.run("approveClient('c1')");assert.match(h.document.getElementById('pendingClientsList').textContent,/Approving client/);
- await h.run("approveClient('c1')");assert.equal(h.calls.writes.length,1);gate.resolve();await action;
- assert.equal(h.document.querySelector('#pendingClientsList [data-client-id]'),null);assert.match(h.document.querySelector('#clientsList [data-client-status]').textContent,/approved/);assert.equal(h.calls.reads.length,2);
+ await h.run("approveClient('c1')");await flush();assert.equal(h.calls.writes.length,1);gate.resolve();await action;
+ assert.equal(h.document.querySelector('#pendingClientsList [data-client-id]'),null);assert.match(h.document.querySelector('#clientsList [data-client-status]').textContent,/approved/);assert.equal(h.calls.reads.filter(name=>name==='users').length,2);
 });
 test('two booking approvals can finish independently, with no reload or follow-up collection read',async()=>{
  const h=setup(['admin.js']);h.records.bookings.set('b1',{...booking(),status:'pending'});h.records.bookings.set('b2',{...booking(),status:'pending'});h.start();await flush();await h.run('loadPendingBookings()');
@@ -331,4 +336,44 @@ test('untrusted profile fields render as text and cannot inject inline admin act
 test('payment requests attach the signed-in Firebase token',async()=>{
  const h=setup(['admin-payments.js']);await h.run('paymentRequest("https://example.test", {})');
  assert.equal(h.calls.requests[0].options.headers.Authorization,'Bearer test-token');
+});
+
+test('cards and View agree before approval and approval links only verified guest matches', async()=>{
+ const h=setup(['admin-clients.js']);
+ h.records.users.set('c1',{name:'Test Client',phone:'0400000000',bookingCount:0,accountStatus:'pending'});
+ h.records.bookings.set('owned',{...booking(),userId:'c1'});
+ h.records.bookings.set('guest',{...booking(),phone:'+61400000000'});
+ h.records.bookings.set('other',{...booking(),userId:'c2'});
+ h.records.bookings.set('family',booking('Different Name'));
+ await h.run('loadClients()');
+ const summary=()=>h.document.querySelector('[data-booking-summary]').textContent;
+ assert.equal(summary(),'2 bookings · 1 unlinked');
+ await h.run("viewClientDetails('c1')");
+ assert.match(h.document.getElementById('clientDetailsModal').textContent,/2\s*Total bookings · 1 unlinked/);
+ assert.equal(h.calls.writes.length,0);
+ h.context.confirm=()=>false;
+ await h.run("approveClient('c1')");
+ assert.equal(h.records.users.get('c1').bookingCount,1);
+ assert.equal(h.records.bookings.get('guest').userId,undefined);
+ assert.equal(h.document.querySelector('[data-link-guests]').hidden,false);
+ h.context.confirm=()=>true;
+ h.context.firebase.firestore.FieldValue={serverTimestamp:()=>123};
+ await h.run("setClientStatus('c1','approved',true)");
+ assert.equal(summary(),'2 bookings');
+ assert.equal(h.records.users.get('c1').bookingCount,2);
+ assert.equal(h.records.bookings.get('guest').userId,'c1');
+ assert.equal(h.records.bookings.get('other').userId,'c2');
+ assert.equal(h.records.bookings.get('family').userId,undefined);
+ await h.run("approveClient('c1')");
+ assert.equal(h.calls.writes.filter(w=>w.name==='bookings').length,1);
+});
+
+test('approval aborts when another account claims a guest booking during review', async()=>{
+ const h=setup(['admin-clients.js']);
+ h.records.users.set('c1',{name:'Test Client',phone:'0400000000',accountStatus:'pending'});
+ h.records.bookings.set('guest',booking());
+ h.context.confirm=()=>{h.records.bookings.get('guest').userId='other';return true;};
+ await h.run("approveClient('c1')");
+ assert.equal(h.calls.writes.length,0);
+ assert.match(h.document.getElementById('adminActionNotice').textContent,/Bookings changed/);
 });
