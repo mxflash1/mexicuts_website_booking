@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>MexiCuts Voice · Voice assistant</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js?v=20261204-live"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="https://mexicuts.au/admin_mxcts2010.html" aria-label="MexiCuts home"
+        >MexiCuts <span>ADMIN</span></a
+      ><span class="local">LIVE ADMIN</span
+      ><button id="close" class="icon" aria-label="End voice session" hidden>
+        ×
+      </button>
+    </header>
+    <main id="home">
+      <div class="home-intro">
+        <p class="eyebrow">YOUR SHOP, AT A GLANCE</p>
+        <h1>A little less tapping.<br />A lot more flow.</h1>
+        <p id="connection" role="status">Connecting to your live bookings…</p>
+        <button id="launch" class="primary" disabled>
+          <span aria-hidden="true">◖ııı◗</span> Start voice assistant
+        </button>
+        <p class="hint">Real bookings. Confirm changes before saving.</p>
+      </div>
+      <section class="bookings">
+        <div class="section-head">
+          <h2>Upcoming bookings</h2>
+          <button id="refresh">Refresh</button>
+        </div>
+        <p id="data-meta" class="hint"></p>
+        <div id="home-list"></div>
+      </section>
+      <p class="privacy">
+        Speech input uses your browser’s recognition service. Replies use Kokoro
+        locally on this Mac. Requests and relevant booking details are processed
+        by your local Codex helper through your existing account. No live
+        changes are made.
+      </p>
+    </main>
+    <main id="voice" hidden>
+      <div class="voice-stage">
+        <p class="eyebrow">MEXICUTS VOICE</p>
+        <div class="orb-wrap">
+          <canvas id="orb" width="540" height="540" aria-hidden="true"></canvas>
+        </div>
+        <div class="wave" aria-hidden="true">ı ı l ı l ı ı</div>
+        <p id="status" class="status">Ready</p>
+        <h1 id="caption" aria-live="polite">What can I help with?</h1>
+        <p id="transcript" class="transcript"></p>
+        <div id="choices" class="choices"></div>
+        <div id="activity" hidden>
+          <h2 class="eyebrow">ACTIVITY</h2>
+          <ol id="steps" aria-live="polite"></ol>
+        </div>
+        <div id="proposal" hidden></div>
+        <div id="suggestions" class="suggestions">
+          <button data-prompt="Show my upcoming bookings">
+            Upcoming bookings</button
+          ><button data-prompt="Show all pending bookings">
+            Pending bookings</button
+          ><button data-prompt="I want to create a manual appointment">
+            Create appointment
+          </button>
+        </div>
+      </div>
+      <footer>
+        <p class="session-label">
+          <span id="session-dot"></span> Voice session
+          <span class="preview-badge">LIVE ACTIONS</span>
+        </p>
+        <form id="text-form" hidden>
+          <label for="message" class="sr-only">Message</label
+          ><input
+            id="message"
+            maxlength="2000"
+            placeholder="Type your request…"
+            autocomplete="off"
+          /><button type="submit" aria-label="Send message">↑</button>
+        </form>
+        <div class="controls">
+          <button id="mic" class="control" aria-label="Start microphone">
+            <span class="round"
+              ><svg viewBox="0 0 24 24">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path
+                  d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"
+                /></svg></span
+            ><span id="mic-label">Speak</span></button
+          ><button id="keyboard" class="control" aria-expanded="false">
+            <span class="round"
+              ><svg viewBox="0 0 24 24">
+                <rect x="2" y="5" width="20" height="14" rx="3" />
+                <path
+                  d="M5 9h2m2 0h2m2 0h2m2 0h2M5 12h2m2 0h2m2 0h2m2 0h2M7 16h10"
+                /></svg></span
+            >Keyboard</button
+          ><button id="sound" class="control" aria-pressed="true">
+            <span class="round"
+              ><svg viewBox="0 0 24 24">
+                <path
+                  d="m11 4-6 5H2v6h3l6 5zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"
+                /></svg></span
+            ><span id="sound-label">Voice on</span></button
+          ><button id="end" class="control">
+            <span class="round end"
+              ><svg viewBox="0 0 24 24">
+                <path d="M3 15v-4c5-5 13-5 18 0v4l-5-1v-3H8v3z" /></svg></span
+            >End
+          </button>
+        </div>
+        <p id="voice-help" class="hint">Tap Speak, or use the keyboard.</p>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,44 @@
+/* Scoped to the price-and-hours replacement; the page and booking form retain their styling. */
+#openingHours { --hours-line: oklch(35% .006 20); --hours-muted: oklch(76% .006 20); --hours-text: oklch(97% .006 20); --hours-red: #ce1126; color: var(--hours-text); font: 400 1rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-align: left; margin: 16px 0 24px; width: 100%; min-width: 0; }
+#openingHours * { box-sizing: border-box; }
+#openingHours p { font: inherit; line-height: 1.5; margin: 0; }
+#booking .booking-price { font: 400 1.125rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 24px 0; }
+#booking .booking-price span { margin: 0 8px; color: oklch(76% .006 20); }
+#openingHours button { font-family: inherit !important; color: inherit; line-height: 1.3; border: 1px solid var(--hours-line); border-radius: 4px; background: transparent; min-height: 44px; padding: 8px 12px; }
+#openingHours button:focus-visible { outline: 2px solid var(--hours-text); outline-offset: 3px; }
+#openingHours button:disabled { opacity: .45; cursor: default; }
+#openingHours .hours-header { border-top: 1px solid var(--hours-line); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 0 16px; }
+#openingHours h3, #openingHours h4 { font: 700 1.25rem/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: inherit; margin: 0; }
+#openingHours [data-hours-today] { border-color: var(--hours-red); font-weight: 600; }
+#openingHours .hours-nav { display: flex; align-items: center; justify-content: space-between; gap: 4px; border-top: 1px solid var(--hours-line); padding: 12px 0; font-weight: 650; }
+#openingHours .hours-nav button { padding: 4px; width: 44px; flex-shrink: 0; font-size: 1.75rem; border-color: transparent; }
+#openingHours [data-hours-week] { text-align: center; font-size: .9375rem; }
+#openingHours .hours-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; touch-action: pan-y; }
+#openingHours .hours-day { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: 3px; }
+#openingHours .hours-weekday { font-size: .625rem; font-weight: 650; text-transform: uppercase; letter-spacing: .025em; }
+#openingHours .hours-number { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#openingHours .hours-state { font-size: .6875rem; font-weight: 600; }
+#openingHours .is-closed { color: var(--hours-muted); }
+#openingHours .is-selected { background: oklch(35% .13 23); border-color: var(--hours-red); box-shadow: inset 0 0 0 1px var(--hours-red); color: var(--hours-text); }
+#openingHours [aria-current="date"] .hours-number { text-decoration: underline; text-underline-offset: 5px; }
+#openingHours .hours-legend { color: var(--hours-muted); font-size: .8125rem; margin-top: 8px; }
+#openingHours .hours-details { display: flex; flex-direction: column; gap: 12px; padding: 16px 0; margin-top: 16px; border-top: 1px solid var(--hours-line); }
+#openingHours [data-hours-time] { font-size: 1.125rem; margin-top: 4px; }
+#openingHours .hours-swipe { display: flex; justify-content: center; gap: 12px; font-size: .8125rem; color: var(--hours-muted); margin-top: 16px; }
+@media (min-width: 600px) {
+  #openingHours [data-hours-week] { font-size: 1.125rem; }
+  #openingHours .hours-days { gap: 6px; }
+  #openingHours .hours-day { padding: 16px 4px; gap: 8px; }
+  #openingHours .hours-weekday { font-size: .8125rem; }
+  #openingHours .hours-number { font-size: 1.75rem; }
+  #openingHours .hours-state { font-size: .875rem; }
+  #openingHours .hours-details { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
+  #openingHours .hours-swipe { display: none; }
+}
+
+#openingHours #timeSlots { margin: 0 0 12px; gap: 8px; }
+#openingHours #timeSlots button { background: #006847; border: 1px solid #368767; min-height: 44px; padding: 10px 12px; font-size: .9375rem; }
+#openingHours #timeSlots button:disabled { background: oklch(24% .006 20); border-color: var(--hours-line); color: var(--hours-muted); opacity: .65; }
+#openingHours #timeSlots button.time-selected { background: var(--hours-red); border-color: var(--hours-text); box-shadow: inset 0 0 0 1px var(--hours-text); }
+#openingHours .hours-slot-status { font-size: .875rem; margin: 8px 0 16px; }
+@media (hover: hover) { #openingHours .hours-day:hover { background: oklch(25% .015 20); } #openingHours .hours-day.is-selected:hover { background: oklch(40% .15 23); } #openingHours #timeSlots button:not(:disabled):hover { filter: brightness(1.15); } }

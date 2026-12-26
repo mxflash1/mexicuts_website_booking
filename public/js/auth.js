@@ -16,12 +16,13 @@ class AuthManager {
     
     // Listen for auth state changes
     this.auth.onAuthStateChanged((user) => {
+      window.dispatchEvent(new CustomEvent('mexicuts:auth-changed', { detail: user }));
       this.handleAuthStateChange(user);
     });
   }
 
   // Convert phone number to email format for Firebase Auth
-  // Example: "0402098123" becomes "0402098123@mexicuts.local"
+  // Example: an Australian mobile number becomes "digits@mexicuts.local"
   phoneToEmail(phone) {
     // Clean phone number (remove spaces, dashes, etc)
     const cleanPhone = phone.replace(/\D/g, '');
@@ -76,32 +77,18 @@ class AuthManager {
           // User has Auth account but no Firestore document - create it
           console.warn('⚠️ User missing Firestore document, creating it...');
           
-          // Count existing bookings with this phone number
-          const bookingsSnapshot = await this.db.collection('bookings')
-            .where('phone', '==', phone)
-            .get();
-          
-          // Create user document
-          await this.db.collection('users').doc(user.uid).set({
-            phone: phone,
-            name: user.displayName || phone,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-            bookingCount: bookingsSnapshot.size
+          // Signup writes the named profile. Recover interrupted signups
+          // without overwriting a profile created while this read was pending.
+          if (this.signingUp) return;
+          await this.db.runTransaction(async tx => {
+            const ref = this.db.collection('users').doc(user.uid);
+            if (!(await tx.get(ref)).exists) tx.set(ref, {
+              phone, name: user.displayName || phone,
+              createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+              bookingCount: 0, accountStatus: 'pending'
+            });
           });
-          
-          // Link existing bookings to this user
-          const linkPromises = [];
-          bookingsSnapshot.forEach(doc => {
-            linkPromises.push(
-              this.db.collection('bookings').doc(doc.id).update({
-                userId: user.uid
-              })
-            );
-          });
-          await Promise.all(linkPromises);
-          
-          console.log(`✅ Created missing Firestore document and linked ${bookingsSnapshot.size} bookings`);
-          
+
           // Now load the newly created profile
           const newUserDoc = await this.db.collection('users').doc(user.uid).get();
           if (newUserDoc.exists) {
@@ -142,6 +129,7 @@ class AuthManager {
       const email = this.phoneToEmail(formattedPhone);
       
       // Create Firebase Auth account
+      this.signingUp = true;
       const userCredential = await this.auth.createUserWithEmailAndPassword(email, password);
       const user = userCredential.user;
       
@@ -158,8 +146,7 @@ class AuthManager {
       
       console.log('✅ User profile created in Firestore');
       
-      // Link existing bookings to this user
-      await this.linkExistingBookings(user.uid, formattedPhone);
+      await this.handleAuthStateChange(user);
       
       return { success: true, user: user };
     } catch (error) {
@@ -174,6 +161,8 @@ class AuthManager {
       }
       
       return { success: false, error: message };
+    } finally {
+      this.signingUp = false;
     }
   }
 
@@ -212,6 +201,38 @@ class AuthManager {
   }
 
   // Log out user
+  // Delete the current user's account.
+  // Removes the Firestore user document and the Firebase Auth account.
+  // Their past bookings are kept for admin records but unlinked (userId removed).
+  async deleteAccount() {
+    try {
+      const firebaseUser = this.auth.currentUser;
+      if (!firebaseUser) throw new Error('No user is currently signed in.');
+
+      const uid = firebaseUser.uid;
+
+      // Unlink bookings (remove userId field so they become anonymous records)
+      const bookingsSnap = await this.db.collection('bookings').where('userId', '==', uid).get();
+      const batch = this.db.batch();
+      bookingsSnap.forEach(doc => {
+        batch.update(doc.ref, { userId: firebase.firestore.FieldValue.delete() });
+      });
+
+      // Delete the user document from Firestore
+      batch.delete(this.db.collection('users').doc(uid));
+      await batch.commit();
+
+      // Delete the Firebase Auth account last
+      await firebaseUser.delete();
+
+      console.log('✅ Account deleted for uid:', uid);
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Delete account error:', error);
+      return { success: false, error: error.message };
+    }
+  }
+
   async logout() {
     try {
       await this.auth.signOut();
@@ -230,59 +251,11 @@ class AuthManager {
     }
   }
 
-  // Link existing bookings to user account
-  async linkExistingBookings(userId, phone) {
-    try {
-      console.log(`🔗 Linking existing bookings for phone: ${phone}`);
-      
-      // Format phone in both possible formats
-      const phoneFormats = [
-        phone,
-        formatPhoneNumber(phone), // International format
-      ];
-      
-      // Get all bookings
-      const allBookings = await this.db.collection('bookings').get();
-      
-      let linkedCount = 0;
-      const batch = this.db.batch();
-      
-      allBookings.forEach(doc => {
-        const booking = doc.data();
-        
-        // Check if this booking matches the user's phone number
-        if (phoneFormats.includes(booking.phone) || phoneFormats.includes(formatPhoneNumber(booking.phone))) {
-          // Link this booking to the user
-          batch.update(doc.ref, {
-            userId: userId,
-            linkedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-          linkedCount++;
-        }
-      });
-      
-      // Commit all updates at once
-      if (linkedCount > 0) {
-        await batch.commit();
-        console.log(`✅ Linked ${linkedCount} existing bookings to user account`);
-        
-        // Update user's booking count
-        await this.db.collection('users').doc(userId).update({
-          bookingCount: linkedCount
-        });
-      } else {
-        console.log('ℹ️ No existing bookings found for this phone number');
-      }
-      
-      return linkedCount;
-    } catch (error) {
-      console.error('❌ Error linking existing bookings:', error);
-      return 0;
-    }
-  }
-
   // Update UI based on login state
   updateUI(isLoggedIn) {
+    window.dispatchEvent(new CustomEvent('mexicuts:auth-ready', {
+      detail: isLoggedIn ? this.currentUser : null
+    }));
     const loginBtn = document.getElementById('loginBtn');
     const signupBtn = document.getElementById('signupBtn');
     const userAccountDropdown = document.getElementById('userAccountDropdown');
@@ -415,4 +388,3 @@ function formatPhoneNumber(phone) {
 
 // Export for use in other files
 window.AuthManager = AuthManager;
-
