@@ -72,6 +72,17 @@ const endpoint = "https://moliveracervantes-k6xvkl2.tail4df70c.ts.net:8443";
           today: "2030-12-03",
           loadedAt: new Date().toISOString(),
         };
+      if (url === "/api/chat" && req.postDataJSON().message.includes("behind")) {
+        const { jarvis } = await import("./jarvis.mjs");
+        const { validatePlan } = await import("./model.mjs");
+        const data = {
+          today: "2030-12-03", loadedAt: "2030-12-02T22:00:00Z",
+          availability: { businessHours: { Tuesday: { enabled: true, startTime: "09:00", endTime: "17:00" } } },
+          bookings: [{id:"b",name:"Test Client",status:"approved",timeSlot:"2030-12-03 09:00 AM",price:30}],
+        };
+        return r.fulfill({ headers, contentType: "application/x-ndjson",
+          body: JSON.stringify({ type: "result", plan: validatePlan(jarvis(req.postDataJSON().message,data),data) }) + "\n" });
+      }
       if (url === "/api/chat")
         return r.fulfill({
           headers,
@@ -141,6 +152,13 @@ const endpoint = "https://moliveracervantes-k6xvkl2.tail4df70c.ts.net:8443";
       () => document.querySelector(".admin-voice-connection").hidden,
     );
     const frame = page.frames().find((f) => f.url().includes("/voice/"));
+    await frame.locator("#sound").click();
+    await frame.getByText("15 min behind").click();
+    await frame.locator(".draft").waitFor();
+    assert.match(await frame.locator(".draft").textContent(), /9:15 am/);
+    assert.equal(await frame.locator("#proposal").isVisible(), false);
+    assert.equal(applies, 0);
+    await frame.locator("#sound").click();
     if (!(await frame.locator("#message").isVisible()))
       await frame.locator("#keyboard").click();
     await frame.locator("#message").fill("Test Client paid cash");

@@ -1,3 +1,5 @@
+import { personal, owner } from "./personal/service.mjs";
+import { jarvis } from "./jarvis.mjs";
 import http from "node:http";
 import { connectAdmin } from "./auth.mjs";
 import { createActionService } from "./actions.mjs";
@@ -8,7 +10,13 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
-import { decode, brisbaneDate, validatePlan, minutes, voiceBooking } from "./model.mjs";
+import {
+  decode,
+  brisbaneDate,
+  validatePlan,
+  minutes,
+  voiceBooking,
+} from "./model.mjs";
 import { interpret } from "./helper.mjs";
 const require = createRequire(import.meta.url),
   { GoogleAuth } = require("google-auth-library");
@@ -27,6 +35,40 @@ const trustedParents = new Set([
   origin,
 ]);
 const remoteOrigin = "https://moliveracervantes-k6xvkl2.tail4df70c.ts.net:8443";
+trustedParents.add(remoteOrigin);
+const numberFile = path.join(
+  os.homedir(),
+  ".local/share/mexicuts-voice/owner-mobile",
+);
+const installed =
+  root === path.join(os.homedir(), ".local/share/mexicuts-voice/app") &&
+  port === 8796;
+const phone = installed
+  ? await readFile(numberFile, "utf8")
+      .then((s) => s.trim())
+      .catch(() => null)
+  : null;
+if (
+  phone &&
+  (!/^\+614\d{8}$/.test(phone) ||
+    !owner({ admin: true, email: "0" + phone.slice(3) + "@mexicuts.local" }))
+)
+  throw Error("Unexpected Jarvis alert recipient");
+const assistant = await personal({
+  snapshot,
+  phone,
+  folder: installed
+    ? undefined
+    : path.join(os.tmpdir(), "jarvis-dev-" + process.pid),
+});
+if (installed)
+  setInterval(
+    () =>
+      assistant
+        .tick()
+        .catch(() => console.warn("Jarvis notification check unavailable")),
+    60000,
+  ).unref();
 let adminConnection, actionService;
 let client;
 let busy = false;
@@ -151,6 +193,15 @@ async function body(req) {
   return JSON.parse(s);
 }
 const staticFiles = {
+  "/jarvis/": ["personal/index.html", "text/html"],
+  "/jarvis/main.js": ["personal/main.js", "text/javascript"],
+  "/jarvis/main.css": ["personal/main.css", "text/css"],
+  "/jarvis/app.webmanifest": [
+    "personal/app.webmanifest",
+    "application/manifest+json",
+  ],
+  "/jarvis/icon.png": ["personal/icon.png", "image/png"],
+  "/jarvis/sw.js": ["personal/sw.js", "text/javascript"],
   "/": ["index.html", "text/html"],
   "/app.js": ["app.js", "text/javascript"],
   "/style.css": ["style.css", "text/css"],
@@ -175,6 +226,12 @@ const server = http.createServer(async (req, res) => {
     "Content-Security-Policy",
     `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors ${embedding ? [...trustedParents].join(" ") : "'none'"}; base-uri 'none'; form-action 'self'`,
   );
+  if (url.pathname.startsWith("/jarvis/")) {
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self' https://www.gstatic.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://mexicuts.au; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+  }
   if (
     ![
       `localhost:${port}`,
@@ -207,12 +264,27 @@ const server = http.createServer(async (req, res) => {
   }
   if (
     req.headers["sec-fetch-site"] === "cross-site" &&
+    url.pathname !== "/jarvis/" &&
     !embedding &&
     !apiRequest
   )
     return json(res, 403, { error: "Cross-site access rejected." });
   try {
-    if (req.method === "GET" && staticFiles[url.pathname]) {
+    if (req.method === "GET" && url.pathname === "/jarvis/config.json") {
+      const config = await (
+        await fetch("https://mexicuts.au/__/firebase/init.json", {
+          signal: AbortSignal.timeout(9000),
+        })
+      ).json();
+      if (config.projectId !== "mexicuts-booking")
+        throw Error("Unexpected project");
+      return json(res, 200, {
+        apiKey: config.apiKey,
+        appId: config.appId,
+        projectId: config.projectId,
+      });
+    }
+    if (req.method === "GET" && Object.hasOwn(staticFiles, url.pathname)) {
       const [file, type] = staticFiles[url.pathname];
       res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       return res.end(await readFile(path.join(root, file)));
@@ -227,16 +299,44 @@ const server = http.createServer(async (req, res) => {
       return json(res, 403, {
         error: "Refresh the page to start a local session.",
       });
-    let uid;
-    try { await database(); } catch { return json(res,503,{error:"The Mac helper could not connect to Firebase. Check its local credentials and try again."}); }
+    let uid, identity;
     try {
-      uid = await adminConnection.verify(
+      await database();
+    } catch {
+      return json(res, 503, {
+        error:
+          "The Mac helper could not connect to Firebase. Check its local credentials and try again.",
+      });
+    }
+    try {
+      identity = await adminConnection.verify(
         req.headers.authorization?.replace(/^Bearer /, ""),
+        true,
       );
+      uid = identity.uid;
     } catch {
       return json(res, 401, {
         error: "Sign in to MexiCuts Admin with an authorized admin account.",
       });
+    }
+    if (req.method === "POST" && url.pathname.startsWith("/api/personal/")) {
+      if (!owner(identity))
+        return json(res, 403, { error: "Use your MexiCuts owner login." });
+      const op = url.pathname.slice("/api/personal/".length);
+      try {
+        return json(
+          res,
+          200,
+          await assistant.handle(op, await body(req), identity),
+        );
+      } catch {
+        return json(res, 409, {
+          error:
+            op === "reply"
+              ? "Could not verify the send. Refresh and check Twilio before retrying."
+              : "Could not complete that request. Refresh and try again.",
+        });
+      }
     }
     if (req.method === "POST" && url.pathname === "/api/apply") {
       const b = await body(req);
@@ -319,8 +419,22 @@ const server = http.createServer(async (req, res) => {
           type: "progress",
           text: "Bookings loaded. Understanding your request…",
         });
+        const projectQuestion =
+          owner(identity) &&
+          /\b(projects?|opportunities|what should i focus on|where am i at|what am i working on)\b/i.test(
+            b.message,
+          );
         const plan = validatePlan(
-          await interpret(b.message, history, data, controller.signal),
+          projectQuestion
+            ? {
+                kind: "answer",
+                bookingIds: [],
+                message: (
+                  await assistant.handle("ask", { text: b.message }, identity)
+                ).text,
+              }
+            : (jarvis(b.message, data) ??
+                (await interpret(b.message, history, data, controller.signal))),
           data,
         );
         event({

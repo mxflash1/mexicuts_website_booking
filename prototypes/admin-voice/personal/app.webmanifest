@@ -1,0 +1,11 @@
+{
+  "name": "Jarvis",
+  "short_name": "Jarvis",
+  "id": "/jarvis/",
+  "scope": "/jarvis/",
+  "start_url": "/jarvis/",
+  "display": "standalone",
+  "background_color": "#11151c",
+  "theme_color": "#11151c",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
+}

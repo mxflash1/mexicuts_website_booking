@@ -127,6 +127,7 @@ export function voiceBooking(id, value) {
     paymentStatus: value.paymentStatus || "unpaid",
     paymentMethod: value.paymentMethod || "pending",
     service: value.service || "",
+    ...(Number(value.durationMinutes) > 0 ? { durationMinutes: Number(value.durationMinutes) } : {}),
     price: value.price ?? null,
   };
 }

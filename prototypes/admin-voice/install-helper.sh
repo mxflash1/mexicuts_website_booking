@@ -3,9 +3,11 @@ set -eu
 voice_data="${MEXICUTS_VOICE_DATA:-$HOME/.local/share/mexicuts-voice}"
 script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 mkdir -p "$voice_data/app" "$HOME/Library/LaunchAgents"
-for file in server.mjs model.mjs actions.mjs auth.mjs helper.mjs tts.mjs tts.py index.html style.css app.js orb.js package.json; do
+for file in server.mjs jarvis.mjs model.mjs actions.mjs auth.mjs helper.mjs tts.mjs tts.py index.html style.css app.js orb.js package.json; do
   cp "$script_dir/$file" "$voice_data/app/$file"
 done
+mkdir -p "$voice_data/app/personal"
+cp "$script_dir"/personal/* "$voice_data/app/personal/"
 npm install --prefix "$voice_data/app" --omit=dev --no-audit --no-fund
 MEXICUTS_INSTALL_DATA="$voice_data" MEXICUTS_INSTALL_NODE="$(command -v node)" MEXICUTS_INSTALL_CODEX="$(command -v codex)" python3 - <<'PY'
 import os, plistlib

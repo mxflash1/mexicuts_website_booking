@@ -15,11 +15,11 @@ export async function connectAdmin(keyFile) {
   return {
     db,
     serverTimestamp: () => FieldValue.serverTimestamp(),
-    async verify(token) {
+    async verify(token, withClaims = false) {
       if (!token) throw Error("Sign in to MexiCuts Admin.");
       const decoded = await auth.verifyIdToken(token, true);
       if (decoded.admin !== true) throw Error("Admin access is required.");
-      return decoded.uid;
+      return withClaims ? decoded : decoded.uid;
     },
   };
 }

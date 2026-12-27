@@ -240,13 +240,14 @@ function launch(listen = true) {
   $("home").hidden = true;
   $("voice").hidden = false;
   $("close").hidden = false;
-  $("caption").textContent = "What can I help with?";
+  $("caption").textContent = "How can I help, Matias?";
   $("transcript").textContent = "";
   $("choices").replaceChildren();
   $("proposal").hidden = true;
   $("activity").hidden = true;
   $("suggestions").hidden = false;
-  status("Ready");
+  const pending = data.bookings.filter(b => b.status === "pending" && b.timeSlot.slice(0, 10) >= data.today);
+  status(pending.length ? pending.length + " pending · Brisbane time" : "Ready · Brisbane time");
   $("mic").focus();
   if (Recognition && listen) {
     autoListen = true;
@@ -368,6 +369,23 @@ function render(p) {
     cancel.onclick = cancelAction;
     box.append(confirm, cancel);
   }
+  if (p.kind === "answer") {
+    $("suggestions").hidden = false;
+    for (const draft of p.drafts || []) {
+      const card = node("section", "", "draft");
+      const copy = node("button", "Copy message");
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(draft.text);
+          copy.textContent = "Copied";
+        } catch {
+          copy.textContent = "Select the text to copy";
+        }
+      };
+      card.append(node("strong", "Unsent draft"), node("p", draft.text), copy);
+      $("choices").append(card);
+    }
+  }
   speak(p.message);
 }
 function cancelAction() {
@@ -452,6 +470,7 @@ async function send(text) {
     cancelAction();
     return;
   }
+  plan = null;
   busy = true;
   turn++;
   $("voice").classList.add("has-result");

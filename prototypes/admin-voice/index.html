@@ -6,9 +6,9 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>MexiCuts Voice · Voice assistant</title>
-    <link rel="stylesheet" href="./style.css" />
-    <script type="module" src="./app.js?v=20261204-live"></script>
+    <title>Jarvis · MexiCuts</title>
+    <link rel="stylesheet" href="./style.css?v=jarvis" />
+    <script type="module" src="./app.js?v=20261226-jarvis"></script>
   </head>
   <body>
     <header>
@@ -22,10 +22,10 @@
     <main id="home">
       <div class="home-intro">
         <p class="eyebrow">YOUR SHOP, AT A GLANCE</p>
-        <h1>A little less tapping.<br />A lot more flow.</h1>
+        <h1>Meet Jarvis.</h1>
         <p id="connection" role="status">Connecting to your live bookings…</p>
         <button id="launch" class="primary" disabled>
-          <span aria-hidden="true">◖ııı◗</span> Start voice assistant
+          <span aria-hidden="true">◖ııı◗</span> Start Jarvis
         </button>
         <p class="hint">Real bookings. Confirm changes before saving.</p>
       </div>
@@ -40,19 +40,18 @@
       <p class="privacy">
         Speech input uses your browser’s recognition service. Replies use Kokoro
         locally on this Mac. Requests and relevant booking details are processed
-        by your local Codex helper through your existing account. No live
-        changes are made.
+        by your local Codex helper through your existing account. Booking changes require confirmation.
       </p>
     </main>
     <main id="voice" hidden>
       <div class="voice-stage">
-        <p class="eyebrow">MEXICUTS VOICE</p>
+        <p class="eyebrow">Jarvis · MexiCuts</p>
         <div class="orb-wrap">
           <canvas id="orb" width="540" height="540" aria-hidden="true"></canvas>
         </div>
         <div class="wave" aria-hidden="true">ı ı l ı l ı ı</div>
         <p id="status" class="status">Ready</p>
-        <h1 id="caption" aria-live="polite">What can I help with?</h1>
+        <h1 id="caption" aria-live="polite">How can I help, Matias?</h1>
         <p id="transcript" class="transcript"></p>
         <div id="choices" class="choices"></div>
         <div id="activity" hidden>
@@ -61,8 +60,10 @@
         </div>
         <div id="proposal" hidden></div>
         <div id="suggestions" class="suggestions">
-          <button data-prompt="Show my upcoming bookings">
-            Upcoming bookings</button
+          <button data-prompt="Brief me">Brief me</button
+          ><button data-prompt="Who's next?">Who’s next?</button
+          ><button data-prompt="Can I fit a walk-in?">Fit a walk-in</button
+          ><button data-prompt="I'm running 15 minutes behind">15 min behind</button
           ><button data-prompt="Show all pending bookings">
             Pending bookings</button
           ><button data-prompt="I want to create a manual appointment">
@@ -80,7 +81,7 @@
           ><input
             id="message"
             maxlength="2000"
-            placeholder="Type your request…"
+            placeholder="Ask Jarvis…"
             autocomplete="off"
           /><button type="submit" aria-label="Send message">↑</button>
         </form>

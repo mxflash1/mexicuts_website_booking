@@ -1,6 +1,12 @@
-# MexiCuts Voice
+# MexiCuts Jarvis
 
 The live admin's bottom-right red orb opens a full-screen voice assistant. It reads real booking data, asks clarifying questions, and **saves real changes after an explicit confirmation**. The user approved live actions and iPhone access on December 4, 2026, superseding the original preview-only choice.
+
+## Floor management
+
+Say “Brief me”, “How’s tomorrow looking?”, “Who’s next?”, “Can I fit a 20 minute walk-in?”, “Find me a 30 minute break” or “I’m running 15 minutes behind”. Each shortcut uses a fresh authenticated snapshot in Brisbane time. Other requests use the existing interpreter. Recent services require a matching name and Australian mobile in the 30-day booking history. A booking is not proof of attendance.
+
+A gap is an estimate, never a reservation. Delay estimates start at the next confirmed booking, absorb gaps and stop at protected time, pending holds or closing. Drafts can be copied in the updated interface. Jarvis does not send them, reschedule clients or monitor the calendar in the background. The hosted interface is a separate deployment from the private helper. Keep app.js, index.html and style.css in public/voice identical to these sources.
 
 ## Use on Mac or iPhone
 
@@ -56,3 +62,15 @@ PLAYWRIGHT_MODULE=/path/to/playwright node prototypes/admin-voice/browser-live.c
 ```
 
 Transaction tests use an isolated in-memory database and cover stale/expired/cross-user confirmations, duplicates, atomic saves, slot conflicts, and concurrent creates. Browser tests use synthetic authenticated responses and never call live write endpoints. They cover same-origin expansion, authenticated requests, explicit confirmation, mobile layout, Web Audio playback, collapse and logout in Chromium/WebKit. Live read-only checks verify the private HTTPS endpoint, auth rejection, CORS, Firestore and Firebase Auth access. Physical iPhone and real customer mutation tests are intentionally not claimed.
+
+## Private Jarvis app
+
+Open the private HTTPS helper at `/jarvis/` with Tailscale connected. Use Safari → Share → Add to Home Screen, then sign in with the existing owner mobile and password. The private app verifies the revoked-token check, admin claim and owner identity on every personal API request. It uses Firebase Auth, the existing shop assistant, local project overview notes and the configured Twilio shop number. Project questions and requested SMS drafts go through the signed-in Codex helper. The project list uses up to twelve recently dated notes, so verify dates against the work itself.
+
+Only the installed helper at the default path and port runs the minute timer. The owner mobile lives outside Git in `~/.local/share/mexicuts-voice/owner-mobile` as one E.164 number, mode 0600, matched against the owner login. Protect the adjacent `personal/state.json` file. It stores private push keys, subscriptions, temporary reply authorisations, deduplication markers and send receipts. Keep one active instance. A restart preserves the markers.
+
+The morning alert is due at 8 am Brisbane, with catch-up before 10. The separate personal briefing automation is managed independently. New shop SMS alerts default to SMS with a short preview and a 15-minute single-use code. Reply from the owner's mobile with SEND, the code, then the exact text. A new message or an outgoing reply in the same thread invalidates the old target. The authenticated app also supports dictation, drafting, dismissal and confirmed replies. Push replaces ordinary SMS alerts while subscribed. Pause alerts in the app to suspend the helper timer. The owner can still use the inbox manually.
+
+The timer checks the latest 30 Twilio messages and considers new incoming texts less than one hour old. The inbox checks up to 200 recent records, showing the latest inbound text per number if no later outbound text exists. Only the configured shop number is monitored. It sends at most three SMS previews per poll. A time-sensitive phrase from an approved booking contact within two hours before or 30 minutes after the appointment can trigger a one-way alert call, with a 30-minute cooldown. Calls contain no client details. No phone recording or live spoken response processing. Twilio charges may apply. A network failure after submission leaves the message locked against retries. Verify ambiguous delivery in Twilio before further action.
+
+Run `npm test` and use `node browser-personal.cjs` with Playwright and the helper running for mobile fixture checks. Browser tests intercept personal actions. No live SMS or calls are needed.

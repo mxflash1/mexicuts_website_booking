@@ -535,3 +535,22 @@ footer {
     max-width: 104px;
   }
 }
+.draft {
+  text-align: left;
+  padding: 16px;
+  margin-top: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.draft p { user-select: text; }
+.draft button { padding: 10px 14px; }
+.voice-stage > .eyebrow { font-size: 15px; letter-spacing: .06em; }
+#suggestions { max-width: 390px; }
+@media (max-height: 860px) {
+  #voice:not(.has-result) .orb-wrap { width: 155px; height: 155px; margin: 0; }
+  #voice:not(.has-result) .wave { display: none; }
+  .transcript:empty { margin: 0; }
+}
