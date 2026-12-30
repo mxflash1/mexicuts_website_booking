@@ -21,6 +21,23 @@ const assert = require("node:assert/strict");
       });
       const url =
         process.env.JARVIS_TEST_URL || "http://localhost:8796/jarvis/";
+      const stub = (body) => (r) =>
+        r.fulfill({
+          contentType: "text/javascript",
+          headers: { "access-control-allow-origin": "*" },
+          body,
+        });
+      await p.route(
+        "**/firebase-app.js",
+        stub("export const initializeApp=()=>({});"),
+      );
+      await p.route(
+        "**/firebase-auth.js",
+        stub(
+          "export const initializeAuth=()=>({}),browserLocalPersistence={},onIdTokenChanged=(a,f)=>f(null),signInWithEmailAndPassword=()=>{},signOut=()=>{};",
+        ),
+      );
+      await p.route("**/jarvis/config.json", (r) => r.fulfill({ json: {} }));
       await p.goto(url);
       await p.locator("#signin button:enabled").waitFor();
       await p.screenshot({
@@ -34,9 +51,17 @@ const assert = require("node:assert/strict");
           body: 'export const initializeAuth=()=>({}),browserLocalPersistence={},onIdTokenChanged=(a,f)=>f({getIdToken:async()=>"fixture"}),signInWithEmailAndPassword=()=>{},signOut=()=>{};',
         }),
       );
+      const projects = ["Atlas", "Orion"].map((title) => ({
+        title,
+        id: title + ".md",
+        next: "Verify " + title,
+        updates: [{ date: "2026-12-29", summary: "Ready for review" }],
+      }));
       await p.route("**/api/personal/**", (r) => {
         const op = r.request().url().split("/").at(-1);
         const data = r.request().postDataJSON();
+        if (op === "ask")
+          return r.fulfill({ json: { text: "Projects", projects } });
         if (op === "reply") {
           assert.deepEqual(data, {
             id: "fixture",
@@ -86,6 +111,43 @@ const assert = require("node:assert/strict");
         ),
         false,
       );
+      await p.locator("#question").fill("Show my projects");
+      await p.locator("#question").press("Enter");
+      await p.locator(".projectRow").last().click();
+      await p.getByText("Verify Orion").waitFor();
+      await p.route("**/api/bookings", (r) =>
+        r.fulfill({ json: { bookings: [], today: "2026-12-29" } }),
+      );
+      await p.route("**/api/chat", (r) => {
+        const { personal, project } = r.request().postDataJSON();
+        assert.equal(personal, true);
+        assert.equal(project, "Orion.md");
+        return r.fulfill({
+          body:
+            JSON.stringify({
+              type: "result",
+              plan: {
+                kind: "answer",
+                message: "Verify Orion",
+                bookings: [],
+                projects: [projects[1]],
+              },
+            }) + "\n",
+        });
+      });
+      await p.route("**/api/speech", (r) =>
+        r.fulfill({ status: 503, json: { error: "Voice unavailable" } }),
+      );
+      await p.locator(".core").click();
+      const frame = p.frameLocator("#voice iframe");
+      await frame.locator("#keyboard").waitFor();
+      if (!(await frame.locator("#message").isVisible()))
+        await frame.locator("#keyboard").click();
+      await frame.locator("#message").fill("What's next?");
+      await frame.locator("#message").press("Enter");
+      await frame.locator(".projectPaper").getByText("Verify Orion").waitFor();
+      await frame.getByRole("button", { name: "Close projects" }).click();
+      await p.locator("#close").click();
       await p.locator("textarea").fill("Say 4 works");
       await p.getByText("Draft reply").click();
       await p.waitForFunction(

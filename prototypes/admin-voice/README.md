@@ -74,3 +74,9 @@ The morning alert is due at 8 am Brisbane, with catch-up before 10. The separate
 The timer checks the latest 30 Twilio messages and considers new incoming texts less than one hour old. The inbox checks up to 200 recent records, showing the latest inbound text per number if no later outbound text exists. Only the configured shop number is monitored. It sends at most three SMS previews per poll. A time-sensitive phrase from an approved booking contact within two hours before or 30 minutes after the appointment can trigger a one-way alert call, with a 30-minute cooldown. Calls contain no client details. No phone recording or live spoken response processing. Twilio charges may apply. A network failure after submission leaves the message locked against retries. Verify ambiguous delivery in Twilio before further action.
 
 Run `npm test` and use `node browser-personal.cjs` with Playwright and the helper running for mobile fixture checks. Browser tests intercept personal actions. No live SMS or calls are needed.
+
+### Private Jarvis voice and project window
+
+The owner client requests British English from the installed Kokoro worker (75% George, 25% Fable, 0.98 speed). If local playback fails the reply stays on screen. The public admin still uses Heart. Speech recognition and general interpretation retain their existing processing paths.
+
+Ask “Where’s my current project status?”, “How’s Portfolio going?” or select a project and ask “What’s next?” or “Any blockers?”. The private chat route reads Markdown overviews from Second Brain Projects and immediate subfolders, using the vault reader's link and size limits. Use a level-one title and a Status field or a Change log / Status log section with dated bullets or headings. Explicit Next step and Blockers fields appear alongside the latest three dated entries. These are note snapshots, not live repository checks. Selection is in memory. Project responses have no action or confirmation capability.

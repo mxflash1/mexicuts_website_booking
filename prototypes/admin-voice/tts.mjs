@@ -58,7 +58,7 @@ export function createLocalVoice() {
   start();
   return {
     status: () => (ready ? "ready" : "warming"),
-    generate(text) {
+    generate(text, personal = false) {
       if (!child) start();
       if (!ready)
         throw Error("Local voice is warming up. Please try again in a moment.");
@@ -81,7 +81,7 @@ export function createLocalVoice() {
             reject(Error("Local voice timed out. Please try again."));
           }, 45000),
         };
-        child.stdin.write(JSON.stringify({ id, text }) + "\n");
+        child.stdin.write(JSON.stringify({ id, text, personal }) + "\n");
       });
     },
     close() {

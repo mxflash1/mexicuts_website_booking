@@ -1,3 +1,5 @@
+import { openProjects } from "./project-window.js";
+let selectedProject, hideProjects;
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js";
 import {
   initializeAuth,
@@ -258,9 +260,19 @@ $("ask").onsubmit = (e) => {
   run($("ask").querySelector("button"), async () => {
     $("answer").textContent = "Checking your projects…";
     try {
-      $("answer").textContent = (
-        await api("ask", { text: $("question").value })
-      ).text;
+      const current = user;
+      const result = await api("ask", { text: $("question").value, project: selectedProject });
+      if (!user || user !== current) return;
+      $("answer").textContent = result.text;
+      selectedProject = undefined;
+      if (result.projects?.length) {
+        hideProjects = openProjects(result.projects, {
+          select: id => { selectedProject = id; },
+          ask: text => { $("question").value = text; $("ask").requestSubmit(); },
+          talk: () => $("talk").click(),
+          stop,
+        });
+      }
     } catch (e) {
       $("answer").textContent = e.message;
     }
@@ -290,7 +302,7 @@ $("listen").onclick = () =>
       .filter(Boolean)
       .join(" ")
       .slice(0, 2300);
-    const blob = await api("speech", { text });
+    const blob = await api("speech", { text, personal: true });
     player = new Audio(URL.createObjectURL(blob));
     player.onended = stop;
     $("listen").textContent = "Stop reading";
@@ -298,10 +310,7 @@ $("listen").onclick = () =>
       await player.play();
     } catch {
       stop();
-      const voice = new SpeechSynthesisUtterance(text);
-      voice.onend = stop;
-      $("listen").textContent = "Stop reading";
-      speechSynthesis.speak(voice);
+      notice("Local voice unavailable. Your briefing is on screen.");
     }
   });
 $("talk").onclick = () => {
@@ -330,7 +339,7 @@ window.addEventListener("message", async (e) => {
     return;
   if (e.data?.type === "mexicuts-voice-ready")
     frame.contentWindow.postMessage(
-      { type: "mexicuts-voice-open", idToken: await user.getIdToken() },
+      { type: "mexicuts-voice-open", idToken: await user.getIdToken(), project: selectedProject },
       location.origin,
     );
   if (
@@ -383,6 +392,8 @@ try {
     if (!u) {
       close();
       stop();
+      hideProjects?.();
+      selectedProject = undefined;
       today = null;
       $("inbox").replaceChildren();
       $("work").replaceChildren();

@@ -1,3 +1,4 @@
+import { projectAnswer } from "./personal/projects.mjs";
 import { personal, owner } from "./personal/service.mjs";
 import { jarvis } from "./jarvis.mjs";
 import http from "node:http";
@@ -193,6 +194,9 @@ async function body(req) {
   return JSON.parse(s);
 }
 const staticFiles = {
+  "/jarvis/project-window.js": ["personal/project-window.js", "text/javascript"],
+  "/jarvis/layouts.js": ["personal/layouts.js", "text/javascript"],
+  "/jarvis/layouts.css": ["personal/layouts.css", "text/css"],
   "/jarvis/": ["personal/index.html", "text/html"],
   "/jarvis/main.js": ["personal/main.js", "text/javascript"],
   "/jarvis/main.css": ["personal/main.css", "text/css"],
@@ -324,11 +328,12 @@ const server = http.createServer(async (req, res) => {
         return json(res, 403, { error: "Use your MexiCuts owner login." });
       const op = url.pathname.slice("/api/personal/".length);
       try {
-        return json(
-          res,
-          200,
-          await assistant.handle(op, await body(req), identity),
-        );
+        const input = await body(req);
+        if (op === "ask" && typeof input.text === "string" && input.text.length <= 1500) {
+          const plan = await projectAnswer(input.text, input.project);
+          if (plan) return json(res, 200, { text: plan.message, projects: plan.projects });
+        }
+        return json(res, 200, await assistant.handle(op, input, identity));
       } catch {
         return json(res, 409, {
           error:
@@ -365,7 +370,7 @@ const server = http.createServer(async (req, res) => {
           error: "Speech text must be 1 to 2500 characters.",
         });
       try {
-        const wav = await localVoice.generate(b.text);
+        const wav = await localVoice.generate(b.text, b.personal === true && owner(identity));
         if (!res.destroyed) {
           res.writeHead(200, {
             "Content-Type": "audio/wav",
@@ -413,6 +418,13 @@ const server = http.createServer(async (req, res) => {
         if (!res.destroyed) res.write(JSON.stringify(x) + "\n");
       };
       try {
+        if (b.personal === true && owner(identity)) {
+          const plan = await projectAnswer(b.message, b.project);
+          if (plan) {
+            event({ type: "result", plan: { ...plan, bookings: [] } });
+            return;
+          }
+        }
         event({ type: "progress", text: "Reading current bookings…" });
         const data = await snapshot();
         event({

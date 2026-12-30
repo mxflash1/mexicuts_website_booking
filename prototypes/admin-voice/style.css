@@ -554,3 +554,8 @@ footer {
   #voice:not(.has-result) .wave { display: none; }
   .transcript:empty { margin: 0; }
 }
+
+dialog[aria-label="Project dashboard"] {
+  width:100%; height:100dvh; max-width:none; max-height:none;
+  margin:0; padding:0; border:0; background:#040913;
+}

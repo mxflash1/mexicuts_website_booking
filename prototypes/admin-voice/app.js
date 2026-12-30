@@ -39,6 +39,8 @@ const embedded =
     "https://mexicuts-booking.firebaseapp.com",
     location.origin,
   ].includes(embedOrigin);
+const personal = embedded && embedOrigin === location.origin;
+let selectedProject, hideProjects;
 let audioContext,
   audioSource,
   audioPlayer,
@@ -178,7 +180,7 @@ async function speak(text) {
     const r = await apiFetch("/api/speech", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Voice-Token": token },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, personal }),
       signal: audioRequest.signal,
     });
     if (!r.ok) {
@@ -259,6 +261,8 @@ function launch(listen = true) {
   }
 }
 function end() {
+  hideProjects?.();
+  selectedProject = undefined;
   if (embedded)
     window.parent.postMessage({ type: "mexicuts-voice-close" }, embedOrigin);
   document.body.classList.remove("voice-active");
@@ -493,7 +497,7 @@ async function send(text) {
     const r = await apiFetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Voice-Token": token },
-      body: JSON.stringify({ message: text, history }),
+      body: JSON.stringify({ message: text, history, personal, project: selectedProject }),
       signal: request.signal,
     });
     if (!r.ok) {
@@ -536,7 +540,19 @@ async function send(text) {
     );
     history = history.slice(-12);
     busy = false;
+    hideProjects?.();
+    selectedProject = undefined;
     render(result);
+    if (personal && result.projects?.length) {
+      const { openProjects } = await import("./jarvis/project-window.js");
+      if (!active || current !== turn) return;
+      hideProjects = openProjects(result.projects, {
+        select: id => { selectedProject = id; },
+        ask: send,
+        talk: () => { if (!hearing) $("mic").click(); },
+        stop: stopSpeech,
+      });
+    }
   } catch (e) {
     if (current !== turn) return;
     if (e.name !== "AbortError") {
@@ -616,6 +632,8 @@ window.addEventListener("message", async (event) => {
     ) &&
     typeof event.data.idToken === "string"
   ) {
+    if (personal && event.data.type === "mexicuts-voice-open")
+      selectedProject = event.data.project;
     accessToken = event.data.idToken;
     accessTokenAt = Date.now();
     if (event.data.type === "mexicuts-voice-open") {
