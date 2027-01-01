@@ -1,3 +1,4 @@
+import { weeklyReels } from "./personal/weekly-reels.mjs";
 import { projectAnswer } from "./personal/projects.mjs";
 import { personal, owner } from "./personal/service.mjs";
 import { jarvis } from "./jarvis.mjs";
@@ -55,6 +56,7 @@ if (
     !owner({ admin: true, email: "0" + phone.slice(3) + "@mexicuts.local" }))
 )
   throw Error("Unexpected Jarvis alert recipient");
+const reelReply = weeklyReels();
 const assistant = await personal({
   snapshot,
   phone,
@@ -419,6 +421,21 @@ const server = http.createServer(async (req, res) => {
       };
       try {
         if (b.personal === true && owner(identity)) {
+          if (installed) {
+            // The embedded voice client appends action metadata to its history.
+            const last = history.at(-1);
+            const recent = last?.role === "assistant"
+              ? [{ ...last, text: last.text.replace(/ \{"kind":"answer",.*\}$/, "") }]
+              : [];
+            const response = await reelReply(uid, b.message, recent);
+            if (response) {
+              event({
+                type: "result",
+                plan: { kind: "answer", message: response, bookingIds: [] },
+              });
+              return;
+            }
+          }
           const plan = await projectAnswer(b.message, b.project);
           if (plan) {
             event({ type: "result", plan: { ...plan, bookings: [] } });
@@ -436,6 +453,15 @@ const server = http.createServer(async (req, res) => {
           /\b(projects?|opportunities|what should i focus on|where am i at|what am i working on)\b/i.test(
             b.message,
           );
+        const shortcut = projectQuestion ? null : jarvis(b.message, data);
+        if (
+          installed &&
+          b.personal === true &&
+          owner(identity) &&
+          shortcut?.kind === "answer" &&
+          /brief/i.test(b.message)
+        )
+          shortcut.message = await reelReply(uid, b.message, history, shortcut.message);
         const plan = validatePlan(
           projectQuestion
             ? {
@@ -445,7 +471,7 @@ const server = http.createServer(async (req, res) => {
                   await assistant.handle("ask", { text: b.message }, identity)
                 ).text,
               }
-            : (jarvis(b.message, data) ??
+            : (shortcut ??
                 (await interpret(b.message, history, data, controller.signal))),
           data,
         );
