@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "route": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "capability",
+        "specialist",
+        "client_message"
+      ]
+    },
+    "capability": {
+      "type": "string"
+    },
+    "answer": {
+      "type": "string"
+    },
+    "recipient": {
+      "type": "string"
+    },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "",
+        "SMS",
+        "iMessage"
+      ]
+    }
+  },
+  "required": [
+    "route",
+    "capability",
+    "answer",
+    "recipient",
+    "channel"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,146 @@
+{
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "clarify",
+        "inbox",
+        "help",
+        "admin",
+        "studio",
+        "combined",
+        "revenue",
+        "outstanding",
+        "inactive",
+        "bookings",
+        "openings",
+        "move",
+        "create",
+        "accept",
+        "block",
+        "unblock",
+        "hours",
+        "resetHours",
+        "idea",
+        "updateIdea",
+        "archive",
+        "restore",
+        "import",
+        "revise",
+        "retry",
+        "approve",
+        "publish",
+        "schedule",
+        "reschedule",
+        "syncSchedule",
+        "defaultTrack",
+        "retryImport",
+        "clients",
+        "approveClient",
+        "bookingNote",
+        "lunch",
+        "weeklyHours",
+        "captionStyle",
+        "cancelBooking",
+        "noShow",
+        "undoNoShow",
+        "paymentMethod",
+        "recordPayment",
+        "linkGuests",
+        "reelResults",
+        "similarIdea",
+        "templates",
+        "useTemplate",
+        "newEdit",
+        "editBrief",
+        "editTrack",
+        "editStyle",
+        "trashEdit",
+        "restoreEdit",
+        "clips",
+        "labelClip",
+        "submitEdit",
+        "stories",
+        "storyCategory",
+        "storyAudio",
+        "storyTake",
+        "storyApprove",
+        "storyReject",
+        "storyRestore",
+        "storyRefresh",
+        "series",
+        "approveSeries",
+        "weekly",
+        "weeklyAccept",
+        "weeklyReject",
+        "weeklyChange",
+        "weeklyRetry",
+        "editClient",
+        "rejectClient",
+        "editBookingContact",
+        "bookingPrice",
+        "rejectBooking",
+        "dailyIdea",
+        "dailyEdit",
+        "haircutPlan",
+        "removeHaircutPlan",
+        "storyPublish"
+      ]
+    },
+    "target": {
+      "type": "string"
+    },
+    "date": {
+      "type": "string"
+    },
+    "until": {
+      "type": "string"
+    },
+    "start": {
+      "type": "string"
+    },
+    "end": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "platforms": {
+      "type": "string",
+      "enum": [
+        "",
+        "instagram",
+        "tiktok",
+        "instagram,tiktok"
+      ]
+    },
+    "phone": {
+      "type": "string"
+    },
+    "service": {
+      "type": "string"
+    },
+    "price": {
+      "type": "string"
+    },
+    "offset": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "target",
+    "date",
+    "until",
+    "start",
+    "end",
+    "text",
+    "platforms",
+    "phone",
+    "service",
+    "price",
+    "offset"
+  ],
+  "additionalProperties": false
+}

@@ -124,6 +124,7 @@ export function voiceBooking(id, value) {
     phone: typeof value.phone === "string" ? value.phone.trim() : "",
     timeSlot: value.timeSlot,
     status: value.status || "approved",
+    ...(value.attendanceStatus ? {attendanceStatus:value.attendanceStatus} : {}),
     paymentStatus: value.paymentStatus || "unpaid",
     paymentMethod: value.paymentMethod || "pending",
     service: value.service || "",

@@ -15,6 +15,12 @@ export async function connectAdmin(keyFile) {
   return {
     db,
     serverTimestamp: () => FieldValue.serverTimestamp(),
+    async ownerAccount(email) {
+      const account = await auth.getUserByEmail(email);
+      if (account.disabled || account.customClaims?.admin !== true)
+        throw Error("Owner access unavailable.");
+      return { uid: account.uid, email: account.email, admin: true };
+    },
     async verify(token, withClaims = false) {
       if (!token) throw Error("Sign in to MexiCuts Admin.");
       const decoded = await auth.verifyIdToken(token, true);

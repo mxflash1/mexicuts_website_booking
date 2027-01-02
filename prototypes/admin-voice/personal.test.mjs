@@ -107,16 +107,17 @@ test("exclude outgoing, owner, answered and opted-out texts from replies", () =>
   );
   assert.deepEqual(threads([{ ...m, from: phone }], number, phone), []);
 });
-test("daily alert and urgent call are once only, including across restart", async (t) => {
+test("future booking only notifies, including across restart", async (t) => {
   const { api, log, options, fake } = await setup(t);
   await api.tick(eight);
   await (await personal(options)).tick(eight);
-  assert.equal(log.filter((m) => m.call).length, 1);
+  assert.equal(log.filter((m) => m.call).length, 0);
   assert.equal(log.filter((m) => m.body?.includes("confirmed")).length, 1);
+  assert.equal(log.filter(m => m.body?.includes("client ending")).length,1);
   assert.ok(log.every((m) => m.to === phone));
   fake.inbox = async () => [{ ...item, id: "SM" + "b".repeat(32) }];
   await api.tick(new Date(+eight + 60000));
-  assert.equal(log.filter((m) => m.call).length, 1);
+  assert.equal(log.filter((m) => m.call).length, 0);
 });
 test("reply needs confirmation, binds recipient, and survives parallel taps", async (t) => {
   const { api, log, options } = await setup(t);
@@ -181,4 +182,29 @@ test("expired SMS approval cannot send", async (t) => {
   ];
   await api.tick(new Date(+eight + 960000));
   assert.ok(!log.some((x) => x.to === from));
+});
+test("pre-activation texts are not tasks or reply targets", async (t) => {
+  const { api, fake, log } = await setup(t);
+  fake.inbox = async () => [{ ...item, date: new Date(Date.now() - 86400000).toUTCString() }];
+  const today = await api.handle("today");
+  assert.equal(today.inboxOnline, true);
+  assert.deepEqual(today.messages, []);
+  await assert.rejects(api.handle("reply", { id, text: "Hi", confirmed: true }));
+  assert.deepEqual(log, []);
+  fake.inbox = async () => [item];
+  assert.deepEqual((await api.handle("today")).messages, [{...item, customerMatch:"Booking match · Alex"}]);
+});
+test("urgent texts and routine reminders use iPhone first without duplicate SMS or calls",async t=>{
+ const {options,log}=await setup(t);
+ const sent=[];
+ const native={post:async(kind,body,ticket)=>{sent.push([kind,body,ticket]);return true}};
+ const {haircutCalls}=await import("./personal/haircut-calls.mjs");
+ const snapshot=async()=>({...data,bookings:[...data.bookings,{status:"approved",timeSlot:date+" 08:00 AM"}]});
+ const api=await personal({...options,snapshot,native,manualOnly:true,callDuringCut:haircutCalls({native,snapshot,clock:()=>eight}).urgent});
+ await api.tick(eight);await api.tick(eight);
+ assert.equal(sent.filter(([kind])=>kind==="voip").length,0);
+ assert.equal(sent.filter(([kind,body,ticket])=>kind==="alert" && ticket===id).length,1);
+ assert.equal(log.length,0);
+ await api.requestHelp();await api.requestHelp();
+ assert.equal(sent.filter(([,body])=>body?.includes("waiting for review")).length,1);
 });

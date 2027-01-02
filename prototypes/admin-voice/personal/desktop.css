@@ -1,0 +1,796 @@
+body.desktop {
+  --cyan: #42e5f6;
+  --edge: #19404a;
+  --muted: #8fafb8;
+  background: #041219;
+  color: #dbf1f5;
+  font:
+    14px/1.4 -apple-system,
+    system-ui,
+    sans-serif;
+}
+.desktop main {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: none;
+}
+.desktop main > header,
+.desktop #launcher {
+  display: none;
+}
+.desktop main :is(#queue, #reply, #connection) {
+  pointer-events: auto;
+}
+#hud {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 65px minmax(0, 1fr) 80px;
+  padding: 0 2vw;
+  background:
+    radial-gradient(ellipse at 48% 43%, #0a2c37, transparent 66%), #041219;
+}
+#hud button,
+.desktop .closeHud {
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+#hud button:hover,
+.desktop .closeHud:hover {
+  color: var(--cyan);
+  background: #10405060;
+}
+#hud small,
+#hud h3,
+#clock,
+.top > button,
+#hud .dials {
+  font:
+    500 11px/1.5 ui-monospace,
+    monospace;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#hud .top,
+#dock,
+.metrics,
+#bars,
+.dials,
+#hud h3 {
+  display: flex;
+  align-items: center;
+}
+#hud .top {
+  gap: 2.4vw;
+  border-bottom: 1px solid var(--edge);
+}
+#hud .top strong {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  font-size: 21px;
+  letter-spacing: 5px;
+  width: 18vw;
+}
+#hud strong i {
+  width: 23px;
+  height: 23px;
+  border: 2px solid var(--cyan);
+  box-shadow:
+    0 0 14px #20dff558,
+    inset 0 0 0 4px #041219,
+    inset 0 0 0 5px var(--cyan);
+  border-radius: 50%;
+}
+#hud .top button {
+  height: 100%;
+  padding: 0 5px;
+}
+#hud #home {
+  color: var(--cyan);
+  box-shadow: inset 0 -2px;
+}
+#clock {
+  margin-left: auto;
+  white-space: nowrap;
+}
+#hud #sync,
+#hud #shrink {
+  font-size: 22px;
+  display: grid;
+  place-items: center;
+}
+#hud .grid {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 19% minmax(0, 1fr) 20%;
+  gap: 1.3vw;
+  padding-top: 18px;
+}
+#hud .rail,
+#hud .activity,
+.metrics,
+.dials {
+  background: #061d26a8;
+  border: 1px solid var(--edge);
+}
+#hud .rail {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+#hud .rail:last-child {
+  grid-template-rows: auto minmax(0, 1.5fr) auto minmax(0, 1fr);
+}
+#hud h3 {
+  margin: 0;
+  padding: 12px 15px;
+  justify-content: space-between;
+  background: #0a2832;
+  border-bottom: 1px solid var(--edge);
+  color: var(--cyan);
+  letter-spacing: 1.7px;
+}
+#hud .rail > div {
+  overflow: auto;
+  scrollbar-width: thin;
+  color: #b2cdd4;
+  padding: 8px 14px;
+}
+#hud .rail button {
+  width: 100%;
+  text-align: left;
+  display: block;
+  border-bottom: 1px solid #15343e;
+  padding: 13px 0;
+  overflow-wrap: anywhere;
+  color: #e0f1f5;
+  font-size: 14px;
+}
+#hud .rail button small {
+  display: block;
+  font-size: 10px;
+  margin-top: 6px;
+  color: #70bdc7;
+}
+#hud .centre {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) 29%;
+  gap: 14px;
+  min-height: 0;
+}
+#hud .metrics button {
+  flex: 1;
+  text-align: left;
+  padding: 12px 1.4vw;
+  border-right: 1px solid var(--edge);
+}
+#hud .metrics b {
+  display: block;
+  font-weight: 400;
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cyan);
+}
+#hud .dials {
+  min-height: 0;
+  justify-content: space-around;
+  background-image:
+    linear-gradient(#1c5c681c 1px, transparent 1px),
+    linear-gradient(90deg, #1c5c681c 1px, transparent 1px);
+  background-size: 25px 25px;
+}
+#hud .dials button {
+  width: 48%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 0;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1.3px;
+}
+#hud .dials svg {
+  width: 100%;
+  height: calc(100% - 25px);
+  filter: drop-shadow(0 0 6px #29dcff28);
+}
+.activity {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+#bars {
+  padding: 9px 14px;
+  background: repeating-linear-gradient(
+    to top,
+    transparent 0 24%,
+    #153641 24% 25%
+  );
+  gap: 1%;
+  margin: 0 10px 9px;
+}
+#bars button {
+  height: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 3px;
+  font:
+    11px ui-monospace,
+    monospace;
+}
+#bars i {
+  display: block;
+  width: 52%;
+  min-height: 2px;
+  background: linear-gradient(#3de7ef, #0b667f);
+}
+#bars button:last-child i {
+  background: #67e8c3;
+}
+#dock {
+  gap: 14px;
+  width: min(780px, 90vw);
+  margin: auto;
+}
+#hud #talk {
+  color: var(--cyan);
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #267684;
+  background: #0b303c;
+}
+.desktop:is([data-state="listening"], [data-state="speaking"]) #hud #talk {
+  box-shadow: 0 0 18px #39dced85;
+  color: white;
+}
+#hud #compose {
+  display: flex !important;
+  flex: 1;
+  border-radius: 9px;
+  background: #081f29;
+  border-color: #255461;
+  padding: 4px;
+}
+#hud #compose button {
+  border-radius: 6px;
+  background: #14424f !important;
+  color: var(--cyan) !important;
+}
+#hud #message {
+  font-size: 15px;
+}
+.desktop main #connection {
+  bottom: 83px;
+  width: auto;
+  max-width: 75vw;
+}
+.desktop main #notice:not(:empty) {
+  margin: 0;
+  padding: 8px 15px;
+  background: #0b303c;
+  border-radius: 5px;
+}
+body.desktop main:is(main) :is(#reply, #queue):not([hidden]) {
+  position: absolute;
+  inset: 80px auto auto 50%;
+  transform: translateX(-50%);
+  max-height: calc(100dvh - 185px);
+  width: min(760px, 80vw);
+  border: 1px solid #2e6673;
+  background: #071e29fc;
+  box-shadow:
+    0 0 0 100vmax #010c13aa,
+    0 20px 55px #0008;
+  text-align: left;
+  padding: 24px 28px;
+  border-radius: 8px;
+  overflow: auto;
+  font-size: 16px;
+}
+.desktop .closeHud {
+  float: right;
+  width: 30px;
+  font-size: 24px;
+  line-height: 1;
+  margin: 0 0 12px 12px;
+}
+.desktop #reply.projects .closeHud {
+  display: none;
+}
+@media (max-height: 700px) {
+  #hud {
+    grid-template-rows: 48px minmax(0, 1fr) 67px;
+  }
+  .desktop #hud .metrics button {
+    padding: 5px 12px;
+  }
+  #hud .centre {
+    gap: 7px;
+  }
+  #hud h3 {
+    padding: 7px 12px;
+  }
+}
+#focusBoard {
+  min-height: 0;
+  overflow: auto;
+  padding: 22px 0;
+  scrollbar-width: thin;
+}
+#hud:has(#focusBoard:not([hidden])) .grid {
+  display: none;
+}
+#hud:has(#focusBoard:not([hidden])) #home {
+  color: inherit;
+  box-shadow: none;
+}
+.focusTitle,
+.score,
+.measure {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.focusTitle {
+  justify-content: space-between;
+  margin: 0 0 18px;
+}
+.focusTitle h2 {
+  margin: 0;
+  font-weight: 500;
+  font-size: clamp(21px, 2vw, 32px);
+  letter-spacing: -0.5px;
+}
+.focusTitle p {
+  margin: 6px 0 0;
+  color: #a6cbd3;
+  font-size: 16px;
+  max-width: 90ch;
+}
+#hud .focusTitle button {
+  white-space: nowrap;
+  padding: 12px 18px;
+  border: 1px solid #286472;
+  color: var(--cyan);
+}
+.score {
+  margin-bottom: 18px;
+  align-items: stretch;
+}
+.score > div,
+.panes > div {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--edge);
+  background: #071e27;
+  overflow-wrap: anywhere;
+}
+.score > div {
+  padding: 16px 20px;
+  border-left: 2px solid #2ebfd2;
+}
+.score b {
+  display: block;
+  font-weight: 400;
+  color: var(--cyan);
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.panes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 18px;
+  align-items: start;
+}
+#hud .panes h3 {
+  font-size: 12px;
+}
+.details p,
+.measure {
+  margin: 0 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--edge);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.measure span {
+  flex: 0 0 34%;
+  font-size: 13px;
+}
+.measure div {
+  flex: 1;
+  background: #103641;
+}
+.measure i {
+  display: block;
+  height: 10px;
+  background: linear-gradient(90deg, #168197, #45ecf3);
+}
+.measure b {
+  font:
+    14px ui-monospace,
+    monospace;
+  color: #71e3ce;
+}
+.desktop #hud #launcher {
+  display: none;
+}
+.desktop[data-screen="voice"] #hud .grid {
+  display: none;
+}
+.desktop[data-screen="voice"] #hud #launcher {
+  display: block;
+  min-height: 0;
+}
+.desktop[data-screen="voice"] #hud #launcher .c13 {
+  background: none;
+}
+.desktop[data-screen="voice"] #hud {
+  background: radial-gradient(
+    ellipse at 50% 46%,
+    #153554,
+    #091827 45%,
+    #030811 85%
+  );
+}
+#hud #voiceHome strong {
+  width: auto;
+}
+#hud #voiceHome {
+  margin-right: 3vw;
+}
+.desktop[data-screen="voice"] #hud #home {
+  color: var(--muted);
+  box-shadow: none;
+}
+#hud #launcher .core {
+  background: transparent;
+  padding: 0;
+  border-radius: 50%;
+}
+#hud #launcher .core:hover {
+  filter: brightness(1.18);
+}
+.desktop[data-screen="voice"] #hud #talk {
+  display: none;
+}
+#hud .top,
+#hud #dock {
+  position: relative;
+  z-index: 2;
+}
+#hud #launcher .sky {
+  pointer-events: none;
+}
+#hud #launcher .core {
+  top: 50%;
+}
+.weekLine {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin: 0 0 18px;
+  gap: 6px;
+}
+#hud .weekLine button {
+  position: relative;
+  text-align: left;
+  background: #0a2631;
+  padding: 11px 14px 14px;
+  border-bottom: 3px solid #174451;
+}
+#hud .weekLine button:hover {
+  background: #12404c;
+}
+.weekLine strong {
+  display: block;
+  color: #d3eeef;
+  font-size: 14px;
+  font-weight: 500;
+  margin-top: 5px;
+}
+.weekLine i {
+  position: absolute;
+  height: 3px;
+  background: #4fe2cf;
+  bottom: -3px;
+  left: 0;
+}
+#hud .details button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: var(--cyan);
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--edge);
+}
+#hud .projectLink span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #bdd2d9;
+  margin-top: 7px;
+  line-height: 1.65;
+}
+#hud .projectLink strong {
+  font-weight: 500;
+}
+#focusBoard .panes > div {
+  max-height: 62vh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#focusBoard .panes h3 {
+  position: sticky;
+  top: 0;
+}
+
+/* Apple Calendar, in Brisbane wall time */
+.cal {
+  color: #dbf1f5;
+  --line: #19404a;
+  --ice: #42e5f6;
+  --dim: #94b6be;
+  font:
+    14px/1.4 -apple-system,
+    system-ui,
+    sans-serif;
+  text-align: left;
+}
+.calHead,
+.calSwitch,
+.calBody,
+.calRow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.calHead {
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.calTitle {
+  margin-right: auto;
+}
+.calTitle h2 {
+  margin: 3px 0 0;
+  font-size: clamp(19px, 2vw, 30px);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.calTitle small,
+.calRail > small {
+  color: var(--ice);
+}
+.calSwitch {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+}
+:is(#hud, #reply) .cal button {
+  padding: 8px 14px;
+  color: var(--dim);
+  cursor: pointer;
+  text-transform: capitalize;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  min-height: 0;
+}
+:is(#hud, #reply) .cal button:hover {
+  color: white;
+  background: #16404c;
+}
+:is(#hud, #reply) .cal button[aria-pressed="true"] {
+  background: #124754;
+  color: var(--ice);
+}
+.calBody {
+  align-items: stretch;
+  gap: 22px;
+}
+.calScroll,
+.calRail,
+.calMonth {
+  min-width: 0;
+  background: #061b24db;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+}
+.calScroll {
+  flex: 1;
+}
+.calRail {
+  width: clamp(270px, 23vw, 350px);
+  padding: 16px;
+}
+.calTable,
+.calDates {
+  display: grid;
+  text-align: center;
+}
+.calDates {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.calTable > small,
+.calDates small {
+  padding: 12px 0;
+  color: var(--dim);
+  align-self: center;
+}
+.calAll {
+  padding: 8px;
+  border-block: 1px solid var(--line);
+  background: #0b2933;
+}
+.calTable > .calAll {
+  align-self: stretch;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+}
+.calChip {
+  background: #143e49;
+  color: #8de9ee;
+  padding: 4px 9px;
+  border-radius: 4px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.calAxis,
+.calCol {
+  position: relative;
+  margin: 17px 0 8px;
+}
+.calAxis span {
+  position: absolute;
+  right: 12px;
+  transform: translateY(-50%);
+  font:
+    12px ui-monospace,
+    monospace;
+  color: var(--dim);
+}
+.calCol {
+  border-left: 1px solid var(--line);
+  background-image: linear-gradient(
+    to bottom,
+    #21414a 1px,
+    transparent 1px,
+    transparent 50%,
+    #14323d 50%,
+    transparent calc(50% + 1px)
+  );
+  color: var(--dim);
+}
+.calEvent {
+  position: absolute;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 4px 10px;
+  border: 2px solid #061b24;
+  border-left: 3px solid currentColor;
+  border-radius: 6px;
+  overflow: auto;
+  min-height: 23px;
+  text-align: left;
+  scrollbar-width: thin;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.calEvent strong {
+  font-size: 15px;
+  color: #effcff;
+}
+.calEvent span {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.tone0 {
+  color: #63e2ef;
+  background: #10404c;
+}
+.tone1 {
+  color: #c4baff;
+  background: #292e52;
+}
+.tone2 {
+  color: #74e6c1;
+  background: #103e3a;
+}
+:is(#hud, #reply) .calMini > button {
+  color: white;
+  font-weight: 600;
+  padding: 0;
+}
+.calMini {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+}
+:is(#hud, #reply) .calDates button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  min-width: 0;
+  color: inherit;
+}
+.calDates span {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+}
+.calDates .outside {
+  opacity: 0.4;
+}
+.calDates [aria-current] span {
+  box-shadow: inset 0 0 0 1px var(--ice);
+}
+.calDates .selected span {
+  color: #041219;
+  background: var(--ice);
+  font-weight: 700;
+}
+.calRow {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.calRow span {
+  flex: 0 0 65px;
+  color: var(--dim);
+  font-size: 13px;
+}
+:is(#hud, #reply) .calMonth .calDates button {
+  align-items: start;
+  border-top: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  min-height: clamp(82px, 11vh, 165px);
+  padding: 6px;
+}
+.calMonth .calChip {
+  width: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 900px) {
+  .calRail {
+    display: none;
+  }
+  .calHead {
+    gap: 7px;
+  }
+  .calTitle {
+    width: 100%;
+  }
+  :is(#hud, #reply) .cal button {
+    padding: 6px 8px;
+  }
+  .calMonth .calDates {
+    min-width: 680px;
+  }
+}

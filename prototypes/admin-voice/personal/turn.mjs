@@ -1,8 +1,7 @@
+import { commitments } from "./commitments.mjs";
 import { conversationRoute, recentHistory } from "./work-intent.js";
 import { briefRequest } from "./brief-intent.js";
 import { calendarRequest } from "./calendar.js";
-import { quickVoice } from "./reflex.mjs";
-import { topics } from "./knowledge.mjs";
 import { brisbaneDate } from "../model.mjs";
 
 // Called only after the gateway has established the private owner session.
@@ -14,22 +13,26 @@ export async function privateTurn(
     hermesRoute,
     tasks,
     day = brisbaneDate(),
+    promises = commitments,
     runtime,
     signal,
-    voice,
   },
 ) {
   const { message, project, workId, previousTopic } = input;
   const history = recentHistory(input.history);
   if (input.socialId || input.macItem || hermesRoute(message)) return null;
   if (runtime) {
+    const reply = promises.command(input, day);
+    if (reply) return { plan: { message: reply } };
     // Selections and explicit confirmations stay bound to their original
     // owner session. No free-form planner text is accepted as confirmation.
     // Private message contents must stay with the inbox handler.
     if (
-      /\bi[ -]?messages?\b|\b(?:instagram|tik[ -]?tok|client|mexi ?cuts)\b.*\b(?:dms?|messages?|inbox|reply|enquiries)\b/i.test(
-        message,
-      )
+      /^(?:read|open|show|connect|check|list)\b.*\b(?:i[ -]?messages?|dms?|inbox|client texts|client messages)\b/i.test(
+        message.trim(),
+      ) ||
+      /\bi[ -]?message\s+(?:to )?(?:\+|[\w.+-]+@)/i.test(message) ||
+      (!runtime.t3 && /\bi[ -]?messages?\b/i.test(message))
     )
       return null;
     if (
@@ -45,32 +48,6 @@ export async function privateTurn(
       conversationRoute(message, history) === "conversation"
     ) {
       return { route: "brief" };
-    }
-    if (
-      input.spoken === true &&
-      voice &&
-      !project &&
-      !topics(message, history).studio
-    ) {
-      let source;
-      try {
-        const plan = await quickVoice(message, {
-          ...voice,
-          signal,
-          readOnly: true,
-          onRoute: ({ via }) => {
-            source = via === "jev" ? "jev" : "local_voice";
-          },
-        });
-        signal?.throwIfAborted();
-        if (plan?.kind === "answer" && !plan.run && !plan.actionId) {
-          await runtime.record?.(source, "answered");
-          return { plan };
-        }
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        if (source) await runtime.record?.(source, "unavailable");
-      }
     }
     return runtime.turn({ ...input, history }, { signal });
   }

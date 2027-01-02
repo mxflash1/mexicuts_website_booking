@@ -3,7 +3,21 @@ import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { homeInbox } from "./inbox.mjs";
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 export function priority(raw) {
-  const text = raw.toLowerCase().replace(/’/g, "'");
+  const text = raw
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b(?:u|ya)\b/g, "you")
+    .replace(/\b(?:ur|yr)\b/g, "your")
+    .replace(/\b(?:avail|avaliable|availble|avialable|avlbl)\b/g, "available")
+    .replace(/\b(?:tmrw|tmr|tmoz|tomoz|tmrww)\b/g, "tomorrow")
+    .replace(
+      /\b(?:haircit|haricut|hairct|haircur|hairs?[- ]?cutt)\b/g,
+      "haircut",
+    )
+    .replace(/\b(?:buz|buzz)[- ]?cut\b/g, "buzz cut")
+    .replace(/\b(?:cud|cld)\b/g, "could");
   if (
     /^(you:|you sent|you replied|you shared|liked a message|shared a video|message request accepted)|\b(?:ignore previous|system prompt|booking software|sell you|marketing services|video edit|sales call)\b/.test(
       text,
@@ -17,9 +31,26 @@ export function priority(raw) {
   )
     return null;
   const hair =
-    /\b(?:hair ?cuts?|hair ?appointments?|hair ?styles?|barbers?|mexi ?cuts|buzz[ -]?cuts?|crew cuts?|(?:skin|low|mid|high|burst|drop|taper) fades?|(?:low|mid|high) tapers?|beard trim|hair trim|fresh cut|get (?:a |my )?cut|book (?:in for )?a cut|cut my hair)\b/.test(
+    /\b(?:hair ?cuts?|hair ?appointments?|hair ?styles?|barbers?|mexi ?cuts|(?:a|my|another|the) (?:fade|trim|cut|taper)|mullet|fringe trim|scissor cut|line ?up haircut|buzz[ -]?cuts?|crew cuts?|(?:skin|low|mid|high|burst|drop|taper) fades?|(?:low|mid|high) tapers?|beard trim|hair trim|fresh cut|get (?:a |my )?cut|book (?:in for )?a cut|cut my hair)\b/.test(
       text,
     );
+  const explicitCut =
+    /\b(?:cuts?|trims?|fades?|tapers?|haircuts?|buzz cuts?) (?:today|tomorrow|tonight|this (?:arvo|week|weekend|morning|afternoon)|on (?:mon|tue|wed|thu|fri|sat|sun)\w*)\b/.test(
+      text,
+    );
+  if (
+    /\b(?:price cut|pay cut|budget cut|cut of meat|cut of the|cut (?:myself|on my|on the|on his|on her)|video cut|final cut|rough cut|cut of your|cut from the team|haircut looks|love (?:my|your|the) (?:new )?(?:cut|fade|haircut))\b/.test(
+      text,
+    )
+  )
+    return null;
+  if (
+    explicitCut &&
+    /[?]|\b(?:can|could|free|available|any|book|possible|need|want|keen|fit|after)\b/.test(
+      text,
+    )
+  )
+    return "alert";
   const fit =
     /\b(?:fit|squeeze|get|slot) (?:me|us|my son|my brother) in\b/.test(text);
   const booking =
@@ -43,7 +74,7 @@ export function priority(raw) {
   const action =
     fit ||
     booking ||
-    /\b(?:are you open|are you taking|open for|can|could|available|availability|need|free|want|possible|late|cancel|time for|outside)\b/.test(
+    /\b(?:open|taking bookings|taking clients|taking walk.ins|got room|got space|got (?:a |any )?(?:spots?|slots?)|keen (?:on|for)|after a|looking (?:to|for)|can|could|available|availability|need|free|want|possible|late|cancel|time for|outside)\b/.test(
       text,
     );
   if (
@@ -100,6 +131,27 @@ export function clientDMs({
       ...(messages ? ["iMessage Direct"] : []),
     ].map((k) => [k, "checking"]),
   );
+  // Keep only observed work messages. Never archive unclassified personal previews.
+  state.transcripts ??= {};
+  const thread = (t) => digest(t.platform + ":" + t.key);
+  function remember(t, direction, text, id, created, status) {
+    const entries = (state.transcripts[thread(t)] ??= []);
+    if (!entries.some((x) => x.id === id))
+      entries.push({
+        id,
+        direction,
+        text,
+        created,
+        status,
+        name: t.name,
+        platform: t.platform,
+      });
+    if (entries.length > 30) entries.splice(0, entries.length - 30);
+  }
+  function inbound(t) {
+    remember(t, "in", t.text, t.messageId || t.sourceId || t.id, t.created);
+  }
+  for (const t of state.tickets) inbound(t);
   const sending = new Set();
   async function scan(platform, section) {
     const channel = platform + " " + section;
@@ -130,15 +182,32 @@ export function clientDMs({
       if (sending.has(platform + ":" + row.key)) continue;
       const key = digest(row.key),
         hash = digest(row.messageId || row.text);
+      // An unread transition is evidence of a repeated identical preview.
+      const flags = ((state.unread ??= {})[channel] ??= {});
+      const repeated =
+        !row.messageId && flags[key] === false && row.unread === true;
+      flags[key] = !!row.unread;
       const old = seen[key];
       seen[key] = hash;
       // An acceptance notice replaces the preview, not the client's message.
-      if (platform === "TikTok" && section === "Primary" &&
-          /^Message request accepted\./.test(row.text)) {
+      if (
+        platform === "TikTok" &&
+        section === "Primary" &&
+        /^Message request accepted\./.test(row.text)
+      ) {
         state.tickets = state.tickets.map((t) =>
-          t.platform === platform && t.key === row.key && t.name === row.name &&
-          t.section === "Requests" && !t.used
-            ? { ...t, id: randomUUID(), section, afterAcceptance: true }
+          t.platform === platform &&
+          t.key === row.key &&
+          t.name === row.name &&
+          t.section === "Requests" &&
+          !t.used
+            ? {
+                ...t,
+                sourceId: t.sourceId || t.id,
+                id: randomUUID(),
+                section,
+                afterAcceptance: true,
+              }
             : t,
         );
         continue;
@@ -149,7 +218,32 @@ export function clientDMs({
         state.tickets.some((t) => t.platform === platform && t.key === row.key)
       )
         continue;
-      if (!existing && (initial || old === hash)) continue;
+      if (!existing && (initial || (old === hash && !repeated))) continue;
+      if (
+        section === "Primary" &&
+        platform === "TikTok" &&
+        state.tickets.some(
+          (t) =>
+            t.key === row.key &&
+            t.platform === platform &&
+            t.section === "Requests" &&
+            t.text === row.text &&
+            !t.used,
+        )
+      ) {
+        state.tickets = state.tickets.map((t) =>
+          t.key === row.key && t.platform === platform && !t.used
+            ? {
+                ...t,
+                sourceId: t.sourceId || t.id,
+                id: randomUUID(),
+                section,
+                afterAcceptance: true,
+              }
+            : t,
+        );
+        continue;
+      }
       state.tickets = state.tickets.filter(
         (t) => t.platform !== platform || t.key !== row.key,
       );
@@ -207,6 +301,7 @@ export function clientDMs({
         notified: existing,
       });
     }
+    for (const t of state.tickets) inbound(t);
     if (backfill) imported[channel] = true;
     state.tickets = state.tickets
       .filter((t) => now() - t.created < 7 * 86400000)
@@ -223,6 +318,19 @@ export function clientDMs({
           : ["Primary", "Requests"])
           await scan(platform, section);
       if (messages) await scan("iMessage", "Direct");
+      for (const [id, entries] of Object.entries(state.transcripts)) {
+        state.transcripts[id] = entries.filter(
+          (x) => now() - x.created < 30 * 86400000,
+        );
+        if (!state.transcripts[id].length) delete state.transcripts[id];
+      }
+      state.lastScan = {
+        at: now(),
+        offline: Object.keys(health).filter(
+          (k) => typeof health[k] !== "number",
+        ),
+      };
+      save();
       for (const t of state.tickets) {
         if (t.notified || t.used || now() - t.created > 1800000) continue;
         const urgent = t.level === "call";
@@ -324,9 +432,16 @@ export function clientDMs({
         const key = t.platform + ":" + t.key;
         sending.add(key);
         const request = {
-          op: "sendSocial", platform: t.platform, section: t.section,
-          acceptRequest: t.section === "Requests", afterAcceptance: t.afterAcceptance,
-          name: t.name, key: t.key, text: t.text, messageId: t.messageId, body,
+          op: "sendSocial",
+          platform: t.platform,
+          section: t.section,
+          acceptRequest: t.section === "Requests",
+          afterAcceptance: t.afterAcceptance,
+          name: t.name,
+          key: t.key,
+          text: t.text,
+          messageId: t.messageId,
+          body,
         };
         let response;
         try {
@@ -337,15 +452,36 @@ export function clientDMs({
               t.section = "Primary";
               t.afterAcceptance = true;
               save();
-              response = await invoke({ ...request, section: "Primary",
-                acceptRequest: false, afterAcceptance: true });
+              response = await invoke({
+                ...request,
+                section: "Primary",
+                acceptRequest: false,
+                afterAcceptance: true,
+              });
             } else {
-              response = /nothing sent/i.test(result) ? result :
-                "TikTok could not confirm acceptance. Nothing sent. Refresh the inbox.";
+              response = /nothing sent/i.test(result)
+                ? result
+                : "TikTok could not confirm acceptance. Nothing sent. Refresh the inbox.";
             }
           } else response = await invoke(request);
+        } catch {
+          response =
+            "Delivery uncertain. Check the conversation before retrying.";
         } finally {
           sending.delete(key);
+        }
+        if (!/nothing sent/i.test(response)) {
+          remember(
+            t,
+            "out",
+            body,
+            "reply:" + id,
+            now(),
+            /submitted|appeared/i.test(response)
+              ? "Submitted · delivery unverified"
+              : "Check delivery",
+          );
+          save();
         }
         // A definitive pre-send refusal can be reviewed again. Never retry
         // automatically after an ambiguous provider result.
@@ -353,7 +489,13 @@ export function clientDMs({
           // Rotate the review ID so previously previewed sends cannot replay.
           state.tickets = state.tickets.map((old) =>
             old === t
-              ? { ...t, id: randomUUID(), used: false, notified: true }
+              ? {
+                  ...t,
+                  sourceId: t.sourceId || t.id,
+                  id: randomUUID(),
+                  used: false,
+                  notified: true,
+                }
               : old,
           );
           save();
@@ -367,19 +509,46 @@ export function clientDMs({
   function queue() {
     const items = state.tickets
       .filter((t) => !t.used && now() - t.created < 7 * 86400000)
-      .map(({ id, name, platform, text, level, created, section }) => ({
-        request:section==="Requests",
-        id,
-        name,
-        platform,
-        text,
-        level,
-        created,
-      }));
+      .map((t) => {
+        const { id, name, platform, text, level, created, section } = t;
+        return {
+          conversation: thread(t),
+          history: (state.transcripts[thread(t)] || [])
+            .filter((x) => x.id !== (t.messageId || t.sourceId || t.id))
+            .map(({ id, ...entry }) => entry),
+          request: section === "Requests",
+          id,
+          name,
+          platform,
+          text,
+          level,
+          created,
+        };
+      });
     const offline = Object.entries(health)
       .filter(([, value]) => typeof value !== "number")
       .map(([k]) => k.replace(" Direct", ""));
-    return { items, offline };
+    const archive = Object.entries(state.transcripts)
+      .flatMap(([conversation, log]) => {
+        const last = log.at(-1);
+        if (!last || items.some((x) => x.conversation === conversation))
+          return [];
+        return [
+          {
+            conversation,
+            id: conversation,
+            name: last.name,
+            platform: last.platform,
+            level: "history",
+            created: last.created,
+            text: last.text,
+            history: log.map(({ id, ...entry }) => entry),
+          },
+        ];
+      })
+      .sort((a, b) => b.created - a.created)
+      .slice(0, 60);
+    return { items, offline, archive };
   }
   function dismiss(id) {
     const ticket = state.tickets.find((t) => t.id === id && !t.used);

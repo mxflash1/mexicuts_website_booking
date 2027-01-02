@@ -1,3 +1,4 @@
+import { commitments } from "./commitments.mjs";
 import {
   mkdir,
   readFile,
@@ -12,7 +13,13 @@ import { brisbaneDate } from "../model.mjs";
 export { briefRequest } from "./brief-intent.js";
 
 // Keep one private snapshot per Brisbane day. Reuse slow inbox work between refreshes.
-export function dailyStore({ folder, load, mail, now = () => new Date() }) {
+export function dailyStore({
+  folder,
+  load,
+  mail,
+  now = () => new Date(),
+  promises = commitments,
+}) {
   let current,
     working,
     checking,
@@ -90,7 +97,16 @@ export function dailyStore({ folder, load, mail, now = () => new Date() }) {
       checking = false;
     }
   }
-  return { get, tick };
+  // Read promises after the cache so a completion is reflected immediately.
+  async function withCommitments(force) {
+    const record = await get(force);
+    try {
+      return { ...record, followUps: promises.due(record.day) };
+    } catch {
+      return { ...record, followUps: null };
+    }
+  }
+  return { get: withCommitments, tick };
 }
 export function briefText(record) {
   const focus = dailyFocus(record);
@@ -104,6 +120,7 @@ export function briefText(record) {
     record.gap,
     record.agenda,
     focus.priority,
+    focus.remaining,
     focus.clients,
     ...focus.projects,
     record.studio?.length

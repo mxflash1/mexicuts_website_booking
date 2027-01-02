@@ -8,6 +8,12 @@ for file in server.mjs jarvis.mjs model.mjs actions.mjs auth.mjs helper.mjs tts.
 done
 mkdir -p "$voice_data/app/personal"
 cp "$script_dir"/personal/* "$voice_data/app/personal/"
+if [ "$(uname -s)" = Darwin ] && [ "$voice_data" = "$HOME/.local/share/mexicuts-voice" ] && [ ! -x "$voice_data/Jarvis Apple.app/Contents/MacOS/JarvisApple" ]; then
+  sh "$script_dir/mac/build.sh"
+fi
+if [ "$(uname -s)" = Darwin ] && [ ! -x "$HOME/Applications/Jarvis Inbox.app/Contents/MacOS/JarvisInbox" ]; then
+  sh "$script_dir/mac/install-inbox.sh"
+fi
 npm install --prefix "$voice_data/app" --omit=dev --no-audit --no-fund
 MEXICUTS_INSTALL_DATA="$voice_data" MEXICUTS_INSTALL_NODE="$(command -v node)" MEXICUTS_INSTALL_CODEX="$(command -v codex)" python3 - <<'PY'
 import os, plistlib
@@ -20,3 +26,6 @@ PY
 launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.mexicuts.voice-helper.plist" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.mexicuts.voice-helper.plist"
 printf '%s\n' 'MexiCuts helper installed; it starts at login. Open http://localhost:8796.'
+if [ "$(uname -s)" = Darwin ] && [ "$voice_data" = "$HOME/.local/share/mexicuts-voice" ]; then
+  sh "$script_dir/mac/install-watch.sh"
+fi

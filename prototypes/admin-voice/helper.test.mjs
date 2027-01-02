@@ -22,3 +22,14 @@ test('missing contact stays missing rather than borrowing a different booking ph
  const context=buildContext('Book again',[],{bookings:[voiceBooking('one',{name:'Example Client'}),voiceBooking('two',{name:'Other Client',phone:'0400000000'})],availability},now);
  assert.equal(context.bookings[0].phone,'');
 });
+
+test("Metricool grants only the known reads and keeps the background feed narrow", async () => {
+  const {metricoolTools} = await import("./helper.mjs");
+  const tools = source => [...metricoolTools(source).matchAll(/"metricool\.([^"]+)"/g)].map(m => m[1]).sort();
+  assert.deepEqual(tools(true), ["getAnalyticsDataByMetrics", "getScheduledPosts"]);
+  assert.deepEqual(tools("metricool"), [
+    "getAnalyticsAvailableMetrics", "getAnalyticsDataByMetrics", "getBestTimeToPostByNetwork",
+    "getBrandSettings", "getBrandTags", "getConnectionsUrl", "getLibraryPost",
+    "getLibraryPostAssignableUsers", "getLibraryPostStates", "getLibraryPosts", "getScheduledPosts",
+  ]);
+});

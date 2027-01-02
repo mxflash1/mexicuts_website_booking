@@ -88,7 +88,23 @@ export function threads(messages, number, accountOwner) {
         : null,
     );
   }
-  return [...latest.values()].filter(Boolean);
+  return [...latest.values()].filter(Boolean).map(item=>{
+    const history=messages.filter(m=>m.sid!==item.id && Date.parse(m.date_created)<=Date.parse(item.date) &&
+      ((m.direction==="inbound"&&m.from===item.from&&m.to===number)||(m.from===number&&m.to===item.from)))
+      .sort((a,b)=>Date.parse(a.date_created)-Date.parse(b.date_created)).slice(-20)
+      .map(m=>({direction:m.direction==="inbound"?"in":"out",text:m.body||"(Media message)",created:Date.parse(m.date_created),status:m.status}));
+    return history.length?{...item,history}:item;
+  });
+}
+export function customerMatch(item, data) {
+  const phone = mobile(item.from);
+  if (!data || !phone || item.blocked) return "";
+  const matches = data.bookings.filter((b) => mobile(b.phone) === phone);
+  if (!matches.length) return "Unverified number";
+  const names = [
+    ...new Set(matches.map((b) => b.name?.trim()).filter(Boolean)),
+  ];
+  return names.length === 1 ? "Booking match · " + names[0] : "Number on file";
 }
 export function isUrgent(item, data, now) {
   if (
@@ -171,21 +187,15 @@ async function connect() {
           m.direction === "inbound" && m.from === myPhone && m.to === number,
       );
     },
-    async inbox(myPhone, limit = 200) {
-      const result = await request("Messages.json?PageSize=" + limit);
+    async inbox(myPhone, limit = 200, since) {
+      const params = new URLSearchParams({ PageSize: String(limit) });
+      if (since)
+        params.set("DateSent>", new Date(since).toISOString().slice(0, 10));
+      const result = await request("Messages.json?" + params);
       return threads(result.messages, number, myPhone);
     },
     sms(to, body) {
       return request("Messages.json", { From: number, To: to, Body: body });
-    },
-    call(to) {
-      return request("Calls.json", {
-        To: to,
-        From: number,
-        Timeout: "20",
-        Twiml:
-          '<Response><Say language="en-AU">Hi Matias. Jarvis here. A client with an appointment near now has sent a time sensitive message. Please open Jarvis to review it and tell me what to reply.</Say></Response>',
-      });
     },
   };
 }
@@ -217,10 +227,12 @@ export function validPush(s) {
   }
 }
 export async function personal({
+  manualOnly = false,
   snapshot,
   phone = null,
   provider = twilio,
   folder = dir,
+  native,
 }) {
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const file = join(folder, "state.json");
@@ -233,6 +245,8 @@ export async function personal({
         handled: {},
         since: Date.now(),
       };
+  // Pausing alerts changes state.since, but must not clear the inbox.
+  state.inboxSince ??= state.since;
   function save() {
     writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 });
   }
@@ -260,7 +274,9 @@ export async function personal({
   }
   async function inbox(limit) {
     const api = await provider();
-    return (await api.inbox(phone, limit)).filter((m) => !state.handled[m.id]);
+    return (await api.inbox(phone, limit, state.inboxSince)).filter(
+      (m) => Date.parse(m.date) > state.inboxSince && !state.handled[m.id],
+    );
   }
   // An alert grants one short-lived reply to one exact inbound message.
   // Never take a recipient from SMS text, or interpret a bare "yes" as consent.
@@ -321,8 +337,13 @@ export async function personal({
         const work = await projects();
         const summary = jarvis("Brief me", data).message.split(" Next up")[0];
         state.daily = date;
+        state.briefChecks = Object.fromEntries(Object.entries(state.briefChecks || {}).slice(-30));
+        const audit=state.briefChecks[date] ??= {attempts:0};
+        audit.attempts++;
+        audit.started=Date.now();
         persist();
-        if (devices().length) await notify("Your morning briefing is ready.");
+        if (await native?.post("alert", "Your morning briefing is ready.")) { audit.apnsAccepted=true; persist(); }
+        else if (devices().length) await notify("Your morning briefing is ready.");
         else if (phone)
           await (
             await provider()
@@ -335,11 +356,12 @@ export async function personal({
               link,
           );
       }
-      await ownerReplies(now).catch(() =>
+      if (!manualOnly) await ownerReplies(now).catch(() =>
         console.warn("Jarvis SMS response check unavailable"),
       );
       const list = await inbox(30);
-      const fresh = list.filter(
+      if(manualOnly){state.smsCheckedAt=Date.now();persist();}
+      let fresh = list.filter(
         (m) =>
           !m.blocked &&
           Date.parse(m.date) > state.since &&
@@ -349,12 +371,27 @@ export async function personal({
       if (!fresh.length || state.paused) return;
       const data = await snapshot().catch(() => null);
       if (state.paused) return;
-      const urgent = data && fresh.some((m) => isUrgent(m, data, now));
-      state.seen = [...fresh.map((m) => m.id), ...state.seen].slice(0, 400);
-      persist();
-      const alert = "New MexiCuts text. How would you like to reply?";
-      if (devices().length) await notify(alert);
-      else if (phone) {
+
+      const remember=items=>{
+        state.seen=[...items.map(m=>m.id),...state.seen].slice(0,400);
+        persist();
+      };
+      if(!manualOnly) remember(fresh);
+      const {needsReply} = await import("./suite.mjs");
+      if(manualOnly) remember(fresh.filter(m=>!needsReply(m,data,now)));
+      fresh = fresh.filter(m=>needsReply(m,data,now));
+      if(!fresh.length) return;
+      const alert = "New MexiCuts text. Tap to review and reply.";
+      if(manualOnly) {
+        for(const item of fresh) {
+          if(await native?.post("alert",alert,item.id,{suiteOnly:true})) remember([item]);
+          else if(devices().length) {await notify(alert);remember([item]);}
+        }
+        return;
+      }
+      if(await native?.post("alert",alert,fresh[0].id)) return;
+      if(devices().length) await notify(alert);
+      else if(phone) {
         const api = await provider();
         for (const m of fresh.slice(0, 3)) {
           if (state.paused || state.handled[m.id]) continue;
@@ -382,16 +419,6 @@ export async function personal({
             .catch(() => console.warn("Jarvis alert unavailable"));
         }
       }
-      if (
-        !state.paused &&
-        urgent &&
-        phone &&
-        (!state.lastCall || now - state.lastCall >= 1800000)
-      ) {
-        state.lastCall = +now;
-        persist();
-        await (await provider()).call(phone);
-      }
     } finally {
       running = false;
     }
@@ -405,6 +432,7 @@ export async function personal({
       persist();
       return { ok: true };
     }
+    if (op === "suite-texts") return inbox();
     if (op === "today") {
       const [shop, work, mail] = await Promise.allSettled([
         snapshot(),
@@ -418,12 +446,24 @@ export async function personal({
       ).length;
       const gap = data && jarvis("walk-in", data).message;
       return {
+        ...(b.desktop ? {day: data?.today ?? brisbaneDate(),
+          bookings: data?.bookings.map(({timeSlot,status,service,price})=>({timeSlot,status,service,price})) ?? null} : {}),
         brief: data
           ? jarvis("brief me", data).message
           : "Bookings unavailable.",
         gap,
+        requests:
+          data?.bookings
+            .filter(
+              (b) =>
+                b.status === "pending" && b.timeSlot.slice(0, 10) >= data.today,
+            )
+            .map(({ name, timeSlot }) => ({ name, timeSlot })) ?? null,
         projects: work.value || [],
-        messages: list,
+        messages: list.map((m) => ({
+          ...m,
+          customerMatch: customerMatch(m, data),
+        })),
         inboxOnline: mail.status === "fulfilled",
         key: state.keys.publicKey,
         paused: !!state.paused,
@@ -494,6 +534,7 @@ export async function personal({
       b.text.trim() &&
       b.text.length <= 1000
     ) {
+      if (state.handled[b.id]) throw Error("Already handled");
       state.handled[b.id] = "sending";
       persist();
       try {
@@ -509,5 +550,11 @@ export async function personal({
     }
     throw Error("Unsupported action");
   }
-  return { handle, tick };
+  let lastHelp=0;
+  async function requestHelp() {
+    if (!native || state.paused || Date.now()-lastHelp<300000) return;
+    lastHelp=Date.now();
+    await native.post("alert","A task is waiting for review. Open Jarvis on your Mac.");
+  }
+  return { handle, tick, requestHelp };
 }

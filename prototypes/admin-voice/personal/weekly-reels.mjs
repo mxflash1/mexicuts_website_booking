@@ -7,6 +7,7 @@ export function weeklyReels({
   root = path.join(home, "Desktop/mexicuts/Local Motion/Weekly"),
   hook = path.join(home, ".local/share/mexicuts-voice/personal/weekly-hook"),
   send = fetch,
+  privateReview = async () => false,
   now = () => Date.now(),
 } = {}) {
   const pending = new Map();
@@ -53,6 +54,13 @@ export function weeklyReels({
       .toLowerCase();
     const prior = pending.get(uid);
     pending.delete(uid);
+    // Do not offer or redeem the older paid hook while private production is active.
+    if ((prior || brief || /reel|video ideas/.test(q)) && await privateReview()) {
+      const hint = "Open the Reel calendar to review this week’s private drafts. Scheduling requires separate confirmation.";
+      if (brief) return new Date(now() + 36000000).getUTCDay() === 1 ? brief + "\n\n" + hint : brief;
+      return /^(?:my |weekly |mexicuts )?(?:reel ideas|video ideas|reel briefing|weekly reels)$/.test(q) ||
+        (prior && /^yes( please)?$/.test(q)) ? hint : null;
+    }
     if (
       prior &&
       /^yes( please)?$/.test(q) &&

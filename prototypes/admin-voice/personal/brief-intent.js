@@ -87,14 +87,17 @@ export function dailyFocus(record, reminders = []) {
   const next = active
     .filter((p) => p.next && age(p) < 14)
     .sort((a, b) => age(a) - age(b))[0];
-  const first = priority || (next && next.title + " · " + shortText(next.next));
+  const first =
+    record.followUps?.[0] ||
+    priority ||
+    (next && next.title + " · " + shortText(next.next));
   const recent = active
     .filter((p) => age(p) <= 1 && (p.next || p.updates[0].summary))
     .sort((a, b) => Number(!!b.next) - Number(!!a.next) || age(a) - age(b))[0];
   function shortText(s) {
     return s.length > 160 ? s.slice(0, 157).replace(/\s+\S*$/, "") + "…" : s;
   }
-  if (recent && (priority || recent !== next))
+  if (recent && (record.followUps?.length || priority || recent !== next))
     projects.push(
       recent.title +
         (recent.next
@@ -117,6 +120,16 @@ export function dailyFocus(record, reminders = []) {
   return {
     clients,
     projects,
+    followUps:
+      record.followUps === null
+        ? ["Commitments unavailable."]
+        : record.followUps || [],
+    remaining:
+      record.followUps === null
+        ? "Commitments unavailable."
+        : record.followUps?.length > 1
+          ? record.followUps.length - 1 + " more due or overdue."
+          : "",
     priority: first ? "First priority · " + first : "",
   };
 }
