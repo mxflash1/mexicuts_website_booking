@@ -1,3 +1,4 @@
+import { verified, unverified } from "./readback.mjs";
 import { studio } from "./studio.mjs";
 import { organize } from "./organizer.mjs";
 import { randomUUID } from "node:crypto";
@@ -140,6 +141,7 @@ async function availability(db, { kind, date, start, end }) {
         check(current.updateTime?.isEqual(snap.updateTime), changed);
         tx.update(ref, { [key]: map });
       });
+      if(!await verified(ref,{[key]:map}))return unverified;
       return "Availability saved for " + date + ".";
     },
   };
@@ -353,6 +355,7 @@ export function createControls({
   api = studio,
   isWeekly = async () => false,
   organizer = organize,
+  log,
 }) {
   const pending = new Map();
   return {
@@ -428,7 +431,15 @@ export function createControls({
         "Ask again for a fresh preview.",
       );
       pending.delete(id);
-      return { message: await x.run() };
+      const receipt = await log?.(id, "started");
+      try {
+        const message = await x.run();
+        if(log) await log(id, "returned");
+        return receipt ? {message,receipt} : {message};
+      } catch(error) {
+        if(log) await log(id,"unverified").catch(()=>{});
+        throw error;
+      }
     },
   };
 }

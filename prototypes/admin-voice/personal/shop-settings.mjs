@@ -1,3 +1,4 @@
+import { verified, unverified } from "./readback.mjs";
 import { minutes } from "../model.mjs";
 
 function requireValue(ok, message) {
@@ -16,6 +17,7 @@ function update(db, doc, fields, message, confirmLabel) {
         );
         tx.update(doc.ref, fields);
       });
+      if(!await verified(doc.ref,fields))return unverified;
       return confirmLabel + " · saved in Admin.";
     },
   };
@@ -88,6 +90,7 @@ export async function shopSettings(db, p) {
             bookingCount: bookings.size,
           });
         });
+        if(!await verified(doc.ref,{accountStatus:"approved"}))return unverified;
         return "Account approved without linking guest bookings.";
       },
     };

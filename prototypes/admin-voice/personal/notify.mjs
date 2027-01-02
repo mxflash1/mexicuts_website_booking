@@ -89,7 +89,10 @@ export function nativeAlerts(dir = folder, send = deliver) {
         !!devices.suite?.voip || (devices.social === true && !!devices.voip)
       );
     },
-    register({ kind, token, social, suite }) {
+    callsReady() {
+      return !!devices.suite?.voip && devices.suite.cutCalls === true;
+    },
+    register({ kind, token, social, suite, cutCalls }) {
       if (
         !["alert", "voip"].includes(kind) ||
         typeof token !== "string" ||
@@ -98,6 +101,7 @@ export function nativeAlerts(dir = folder, send = deliver) {
         throw Error("Invalid registration.");
       const target = suite === true ? (devices.suite ??= {}) : devices;
       if (kind === "voip") target.social = social === true;
+      if (suite && kind === "voip") target.cutCalls = cutCalls === true;
       target[kind] = token;
       save();
       return { registered: true };

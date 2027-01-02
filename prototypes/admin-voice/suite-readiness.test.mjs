@@ -346,7 +346,9 @@ test("Studio workflows bind the displayed template, clip, Story, series and week
     },
   };
   const api = async (route, body) =>
-    body ? logs.push({ route, body }) : get[route];
+    body ? logs.push({ route, body }) : route==="jobs/"+job.id
+      ? {...job, clips:logs.findLast(x=>x.route===route+"/labels")?.body.clips||job.clips}
+      : get[route];
   const reels = async (x) =>
     x.action === "list"
       ? { drafts: [draft] }

@@ -151,6 +151,7 @@ export async function studioContext(get = studioGet) {
       section("jobs", (rows) => ({
         counts: tally(rows),
         recent: rows.slice(0, 40).map((j) => ({
+          id: j.id,
           title: short(j.title),
           status: j.status,
           format: j.format,
@@ -168,6 +169,7 @@ export async function studioContext(get = studioGet) {
           .filter((i) => !i.archived)
           .slice(0, 30)
           .map((i) => ({
+            id: i.id,
             title: short(i.title),
             dailyEligible: i.dailyEligible === true,
           })),

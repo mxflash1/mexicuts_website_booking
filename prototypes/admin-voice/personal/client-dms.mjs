@@ -102,6 +102,58 @@ export function replyWords(q) {
         )?.[1]
         ?.trim();
 }
+// Only retain the work portion of an incoming preview. A familiar name,
+// an unread badge or a recently active thread is not a business signal.
+export function workText(raw, context = false) {
+  if (/^(?:you:|you sent|you replied|you shared)/i.test(raw.trim())) return "";
+  const chunks = raw
+    .trim()
+    .split(
+      /(?:\n+|(?<=[.!?])\s+|\s*(?:;|,?\s+(?:btw|also|anyway|and then|and (?=(?:are you|do you|want to|wanna|can i|can you|what|how|when|where)\b))\s+)\s*)/i,
+    );
+  const keep = [];
+  for (const part of chunks) {
+    const text = part.trim();
+    if (
+      !text ||
+      /^(?:you:|you sent|liked |shared |sent |message request accepted|you replied)/i.test(
+        text,
+      )
+    )
+      continue;
+    if (
+      /\b(?:dinner|beach|party|drinks|football|gym|school|homework|movie|gaming|flight|restaurant|hotel|concert|training|practice|lunch|match|holiday|wrong number|verification code|crypto|never mind|no need to reply|all sorted|already booked|marketing|collab|system prompt|ignore previous)\b/i.test(
+        text,
+      )
+    )
+      continue;
+    if (
+      /\b(?:any|got|have|available)\b.*\b(?:haircut|barber|fade|taper|cut)\s+(?:slots?|spots?|appointments?)\b/i.test(
+        text,
+      ) ||
+      priority(text) ||
+      (/\b(?:hair\s?cut|barber|fade|taper|buzz cut|trim|hair style|hairstyle|cut my hair|mexicuts)\b/i.test(
+        text,
+      ) &&
+        /\b(?:want|need|after|price|cost|describe|book|slots?|spots?|open|available|do you|how|what|can|could|when|where)\b/i.test(
+          text,
+        )) ||
+      /\b(?:booking link|book me in|can i book(?=\s*[?!.]*$)|link to book|where (?:to|can i) book|any (?:free )?(?:slots|spots) (?:today|tomorrow))\b/i.test(
+        text,
+      ) ||
+      ((context || keep.length) &&
+        /^(?:(?:can we (?:do|make it)|how about|what about|is|at|around|after|before|on|maybe|yeah|yep|yes|ok|sounds good|perfect|see you|i.m running|i.m outside|running late|can.t make it|can i reschedule|what time|how much|what days?|what.s the address|when are you free|where are you located|can i pay|cash|card)\b|(?:mon|tues?|wed|thurs?|fri|sat|sun)(?:day)?\b|tomorrow\b|today\b|\d{1,2}[:. ]?\d{0,2}\s*(?:am|pm)\b)/i.test(
+          text,
+        ) &&
+        /\b(?:time|free|available|cash|card|late|outside|reschedule|how much|address|located|tomorrow|today|(?:mon|tues?|wed|thurs?|fri|sat|sun)(?:day)?|\d+(?:am|pm)|am|pm|minutes?|mins?)\b/i.test(
+          text,
+        ))
+    )
+      keep.push(text);
+  }
+  return keep.join(" ");
+}
+
 export function clientDMs({
   file,
   native,
@@ -109,6 +161,7 @@ export function clientDMs({
   now = Date.now,
   messages = false,
   urgentClient = async () => false,
+  callDuringCut,
 }) {
   let state = { seen: {}, tickets: [], lastCall: 0 },
     busy = false;
@@ -133,6 +186,7 @@ export function clientDMs({
   );
   // Keep only observed work messages. Never archive unclassified personal previews.
   state.transcripts ??= {};
+  state.archived ??= {};
   const thread = (t) => digest(t.platform + ":" + t.key);
   function remember(t, direction, text, id, created, status) {
     const entries = (state.transcripts[thread(t)] ??= []);
@@ -143,27 +197,77 @@ export function clientDMs({
         text,
         created,
         status,
+        ...(t.verifiedVisit ? { verifiedVisit: true } : {}),
         name: t.name,
         platform: t.platform,
       });
     if (entries.length > 30) entries.splice(0, entries.length - 30);
   }
   function inbound(t) {
+    if (t.hiddenPreview) return;
     remember(t, "in", t.text, t.messageId || t.sourceId || t.id, t.created);
   }
+  // Re-filter legacy work logs so old generic DMs do not resurface.
+  for (const [key, log] of Object.entries(state.transcripts)) {
+    const clean = [];
+    for (const line of log) {
+      const text =
+        line.direction === "out"
+          ? line.text
+          : workText(line.text, !!clean.length);
+      if (text || line.verifiedVisit)
+        clean.push({ ...line, text: text || line.text });
+    }
+    state.transcripts[key] = clean;
+  }
+  state.tickets = state.tickets.filter((t) => {
+    if (t.hiddenPreview || t.verifiedVisit) return true;
+    const text = workText(t.text, !!state.transcripts[thread(t)]?.length);
+    if (!text) return false;
+    if (text !== t.text) {
+      t.previewHash ??= digest(t.text);
+      t.text = text;
+    }
+    return true;
+  });
   for (const t of state.tickets) inbound(t);
   const sending = new Set();
+  // Opaque versioned reply handles. Never expose provider keys to a client.
+  const live = new Map();
+  function route(platform, section, row) {
+    return {
+      platform,
+      section,
+      key: row.key,
+      name: row.name,
+      messageId: row.messageId,
+      version: digest(
+        JSON.stringify([
+          platform,
+          section,
+          row.key,
+          row.name,
+          row.messageId || row.text,
+          !!row.outgoing,
+        ]),
+      ),
+    };
+  }
   async function scan(platform, section) {
     const channel = platform + " " + section;
+    // Keep the previous snapshot usable until the provider finishes reading.
+    // The send path independently re-reads the exact conversation.
     let list;
     try {
       list = JSON.parse(await invoke({ op: "scanSocial", platform, section }));
     } catch {
-      health[channel] = "offline";
-      return;
+      list = null;
     }
+    for (const [key, value] of live)
+      if (value.platform === platform && value.section === section)
+        live.delete(key);
     if (!Array.isArray(list)) {
-      health[channel] = "unavailable";
+      health[channel] = list === null ? "offline" : "unavailable";
       return;
     }
     health[channel] = list.length;
@@ -180,6 +284,11 @@ export function clientDMs({
       )
         continue;
       if (sending.has(platform + ":" + row.key)) continue;
+      // Instagram can hide the entire preview behind a message count,
+      // even when WebKit exposes no accessible unread badge.
+      const hiddenPreview =
+        platform === "Instagram" &&
+        /^(?:[1-9]\d*\+? new messages?|new message)$/i.test(row.text.trim());
       const key = digest(row.key),
         hash = digest(row.messageId || row.text);
       // An unread transition is evidence of a repeated identical preview.
@@ -187,7 +296,23 @@ export function clientDMs({
       const repeated =
         !row.messageId && flags[key] === false && row.unread === true;
       flags[key] = !!row.unread;
+      const conversation = thread({ platform, key: row.key });
+      if (
+        !hiddenPreview &&
+        section !== "Requests" &&
+        (platform !== "iMessage" || row.messageId) &&
+        !/^Message request accepted\./.test(row.text)
+      )
+        live.set(conversation, route(platform, section, row));
       const old = seen[key];
+      // Recover a recent missed count once after upgrading an existing inbox.
+      const counts = (state.instagramCounts ??= {});
+      const recover =
+        hiddenPreview &&
+        old === hash &&
+        !counts[channel + key] &&
+        /^(?:now|just now|\d+\s*s|(?:[0-9]|[12]\d)\s*m)$/i.test(row.time || "");
+      if (hiddenPreview) counts[channel + key] = true;
       seen[key] = hash;
       // An acceptance notice replaces the preview, not the client's message.
       if (
@@ -218,7 +343,8 @@ export function clientDMs({
         state.tickets.some((t) => t.platform === platform && t.key === row.key)
       )
         continue;
-      if (!existing && (initial || (old === hash && !repeated))) continue;
+      if (!existing && (initial || (old === hash && !repeated && !recover)))
+        continue;
       if (
         section === "Primary" &&
         platform === "TikTok" &&
@@ -244,6 +370,19 @@ export function clientDMs({
         );
         continue;
       }
+      const pending = state.tickets.find(
+        (t) =>
+          t.platform === platform &&
+          t.key === row.key &&
+          t.name === row.name &&
+          !t.used,
+      );
+      const revealed = !hiddenPreview && pending?.hiddenPreview && pending;
+      const recent = state.transcripts[conversation]?.at(-1);
+      const context = !!(recent && now() - recent.created < 6 * 3600000);
+      const clean = hiddenPreview ? "" : workText(row.text, context);
+      const followUp =
+        pending && !row.unread && !hiddenPreview && !priority(row.text);
       state.tickets = state.tickets.filter(
         (t) => t.platform !== platform || t.key !== row.key,
       );
@@ -255,10 +394,17 @@ export function clientDMs({
           !(row.created <= now() && now() - row.created < 86400000))
       )
         continue;
-      if (section !== "Requests" && !old && !row.time && !row.unread) continue;
+      if (
+        section !== "Requests" &&
+        !old &&
+        !row.time &&
+        !row.unread &&
+        !hiddenPreview
+      )
+        continue;
       if (platform === "TikTok" && section !== "Requests" && !row.unread)
         continue;
-      let level = priority(row.text);
+      let level = hiddenPreview || clean ? priority(clean) || "alert" : null;
       // A short "I'm outside" only has shop context when the same verified
       // number has a nearby appointment. Never send private chat to a model.
       if (
@@ -277,28 +423,35 @@ export function clientDMs({
         )
           level = "call";
       }
-      // Also surface short enquiries in the two less-frequently checked inboxes.
-      if (
-        !level &&
-        platform !== "iMessage" &&
-        (section === "Requests" || row.unread) &&
-        !/^(?:you[: ]|liked |shared |sent |message request accepted|thanks?\b|ok\b|cheers\b)|\b(?:marketing|sell you|verification code|wrong number|already booked|all sorted|never mind|no need to reply|beach|dinner|party|gym|school|football|homework|ignore previous|system prompt|crypto|collab)\b/i.test(
-          row.text,
-        )
-      )
-        level = "alert";
       if (!level) continue;
+      // A revealed preview is the same Instagram message. Ignore replays
+      // of an existing provider ID, including after a service restart.
+      const replay = row.messageId && state.transcripts[conversation]?.some((x) => x.id === row.messageId);
+      const waking = state.archived[conversation] && !revealed && !replay && !existing;
+      if (waking) delete state.archived[conversation];
       state.tickets.unshift({
-        id: randomUUID(),
+        id: revealed?.id || randomUUID(),
         platform,
         section,
         key: row.key,
         messageId: row.messageId,
         name: row.name,
-        text: row.text,
+        text: hiddenPreview ? row.text : clean || row.text,
+        ...(clean && clean !== row.text
+          ? { previewHash: digest(row.text) }
+          : {}),
+        ...(hiddenPreview ? { hiddenPreview: true } : {}),
+        ...(!clean && level === "call" ? { verifiedVisit: true } : {}),
         level,
         created: platform === "iMessage" ? row.created : now(),
-        notified: existing,
+        notified:
+          existing ||
+          !!(followUp && pending.notified && !waking) ||
+          !!(
+            revealed?.notified &&
+            !row.unread &&
+            now() - revealed.created < 1800000
+          ),
       });
     }
     for (const t of state.tickets) inbound(t);
@@ -332,12 +485,29 @@ export function clientDMs({
       };
       save();
       for (const t of state.tickets) {
-        if (t.notified || t.used || now() - t.created > 1800000) continue;
+        if (t.notified || t.used || state.archived[thread(t)] || now() - t.created > 1800000) continue;
         const urgent = t.level === "call";
+        // Claim before delivery. A restart or uncertain APNs result must not ring twice.
+        if (urgent && callDuringCut && native.callsReady?.() && !t.callAttempted &&
+            now() >= t.created && now() - t.created < 120000 &&
+            (!state.lastCall || now() - state.lastCall >= 180000)) {
+          t.callAttempted = true;
+          save();
+          if (await callDuringCut(t.id).catch(()=>false)) {
+            state.lastCall = now();
+            t.notified = true;
+            save();
+            continue;
+          }
+        }
         const body =
           "MexiCuts · " +
           t.platform +
-          (urgent ? " · Urgent client request." : " · Client enquiry.") +
+          (t.hiddenPreview
+            ? " · New messages."
+            : urgent
+              ? " · Urgent client request."
+              : " · Client enquiry.") +
           " Tap to review and reply.";
         if (await native.post("alert", body, t.id, { suiteOnly: true })) {
           t.notified = true;
@@ -391,13 +561,138 @@ export function clientDMs({
       };
     return manualReply(id, body);
   }
+  async function reveal(id) {
+    const t = state.tickets.find(
+      (t) =>
+        t.id === id && !t.used && t.hiddenPreview && t.platform === "Instagram",
+    );
+    if (!t || t.section === "Requests")
+      return { message: "Check the request in Instagram." };
+    await invoke({
+      op: "inspectSocial",
+      platform: t.platform,
+      section: t.section,
+      key: t.key,
+      name: t.name,
+      reveal: true,
+    });
+    if (!busy) await tick();
+    return {
+      message:
+        "Instagram hasn’t shown the latest message yet. Refresh in a moment.",
+    };
+  }
+  // Each send changes the sidebar preview, including follow-ups. Retire the
+  // old address synchronously and only restore it for the exact outgoing echo.
+  // The scheduled scan handles other changes. Never repeat a send.
+  async function reconnectTikTok(t, body) {
+    const conversation = thread(t);
+    live.delete(conversation);
+    const last = state.transcripts[conversation]?.at(-1);
+    const rows = JSON.parse(
+      await invoke({ op: "scanSocial", platform: "TikTok", section: "Primary" }),
+    ).filter((row) => row.key === t.key);
+    const row = rows[0];
+    if (
+      rows.length === 1 && row.name === t.name && !row.unread &&
+      [body, "You: " + body].map((x) => x.replace(/\s+/g, " ").trim()).includes(row.text) &&
+      last === state.transcripts[conversation]?.at(-1) &&
+      !state.tickets.some((x) => !x.used && thread(x) === conversation)
+    ) live.set(conversation, route("TikTok", "Primary", row));
+  }
   function manualReply(id, body) {
+    if (typeof id === "string" && id.startsWith("chat-")) {
+      const found = [...live.entries()].find(
+        ([, r]) => "chat-" + r.version === id,
+      );
+      if (
+        !found ||
+        typeof body !== "string" ||
+        !body.trim() ||
+        body.length > 1000 ||
+        /[\x00-\x09\x0b-\x1f\u202a-\u202e\u2066-\u2069]/.test(body)
+      )
+        return { message: "Refresh this chat before sending." };
+      const [conversation, r] = found,
+        last = state.transcripts[conversation]?.at(-1);
+      if (
+        !last ||
+        last.name !== r.name ||
+        last.status === "Check delivery" ||
+        state.tickets.some((t) => !t.used && thread(t) === conversation)
+      )
+        return { message: "Check the latest message before replying." };
+      const lock = r.platform + ":" + r.key;
+      return {
+        message: "Send via " + r.platform + " to " + r.name + "?",
+        privateMessage: true,
+        run: async () => {
+          const stale = "Conversation changed. Nothing sent.";
+          if (
+            sending.has(lock) ||
+            last !== state.transcripts[conversation]?.at(-1) ||
+            live.get(conversation)?.version !== r.version
+          )
+            return stale;
+          sending.add(lock);
+          let result,
+            attempted = false;
+          try {
+            const { platform, section } = r;
+            const rows = JSON.parse(
+              await invoke({ op: "scanSocial", platform, section }),
+            ).filter((x) => x.key === r.key);
+            if (
+              rows.length !== 1 ||
+              route(platform, section, rows[0]).version !== r.version ||
+              last !== state.transcripts[conversation]?.at(-1) ||
+              state.tickets.some((t) => !t.used && thread(t) === conversation)
+            )
+              return stale;
+            const row = rows[0];
+            if (platform === "iMessage" && !/^\+[1-9]\d{6,14}$/.test(r.key))
+              return stale;
+            attempted = true;
+            result = await invoke(
+              platform === "iMessage" && row.outgoing
+                ? { op: "send", platform, to: r.key, body }
+                : { ...r, op: "sendSocial", text: row.text, body },
+            );
+          } catch {
+            result = attempted ? "Check delivery before retrying." : stale;
+          } finally {
+            sending.delete(lock);
+          }
+          if (!/nothing sent/i.test(result)) {
+            remember(
+              r,
+              "out",
+              body,
+              randomUUID(),
+              now(),
+              /submitted|appeared/i.test(result)
+                ? "Submitted · delivery unverified"
+                : "Check delivery",
+            );
+            save();
+            if (r.platform === "TikTok" && /submitted|appeared/i.test(result))
+              void reconnectTikTok(r, body).catch(() => {});
+          }
+          return result;
+        },
+      };
+    }
     const t = state.tickets.find(
       (t) => t.id === id && !t.used && now() - t.created < 7 * 86400000,
     );
     if (!t)
       return {
         message: "This message changed or was handled. Refresh the inbox.",
+      };
+    if (t.hiddenPreview)
+      return {
+        message:
+          "Open this chat in Instagram, then refresh MexiSuite to verify the latest message before replying.",
       };
     if (
       typeof body !== "string" ||
@@ -445,7 +740,19 @@ export function clientDMs({
         };
         let response;
         try {
-          if (t.platform === "TikTok" && request.acceptRequest) {
+          if (t.previewHash) {
+            const rows = JSON.parse(
+              await invoke({
+                op: "scanSocial",
+                platform: t.platform,
+                section: t.section,
+              }),
+            ).filter((x) => x.key === t.key);
+            if (rows.length !== 1 || digest(rows[0].text) !== t.previewHash)
+              response = "Conversation changed. Nothing sent.";
+            else request.text = rows[0].text;
+          }
+          if (!response && t.platform === "TikTok" && request.acceptRequest) {
             // No reply body crosses the bridge until Primary can handle it.
             const result = await invoke({ ...request, body: undefined });
             if (result === "tiktok:accepted") {
@@ -463,7 +770,7 @@ export function clientDMs({
                 ? result
                 : "TikTok could not confirm acceptance. Nothing sent. Refresh the inbox.";
             }
-          } else response = await invoke(request);
+          } else if (!response) response = await invoke(request);
         } catch {
           response =
             "Delivery uncertain. Check the conversation before retrying.";
@@ -482,6 +789,8 @@ export function clientDMs({
               : "Check delivery",
           );
           save();
+          if (t.platform === "TikTok" && /submitted|appeared/i.test(response))
+            void reconnectTikTok(t, body).catch(() => {}); // regular poll remains the fallback
         }
         // A definitive pre-send refusal can be reviewed again. Never retry
         // automatically after an ambiguous provider result.
@@ -517,10 +826,11 @@ export function clientDMs({
             .filter((x) => x.id !== (t.messageId || t.sourceId || t.id))
             .map(({ id, ...entry }) => entry),
           request: section === "Requests",
+          hidden: !!t.hiddenPreview,
           id,
           name,
           platform,
-          text,
+          text: t.hiddenPreview ? "New Instagram messages" : text,
           level,
           created,
         };
@@ -537,6 +847,11 @@ export function clientDMs({
           {
             conversation,
             id: conversation,
+            replyID:
+              live.get(conversation)?.name === last.name &&
+              last.status !== "Check delivery"
+                ? "chat-" + live.get(conversation).version
+                : undefined,
             name: last.name,
             platform: last.platform,
             level: "history",
@@ -546,9 +861,35 @@ export function clientDMs({
           },
         ];
       })
-      .sort((a, b) => b.created - a.created)
-      .slice(0, 60);
+      .sort((a, b) => b.created - a.created);
+    // "archive" is the legacy history list. Explicit filing is independent
+    // of ticket status, so archived chats can still be opened and replied to.
+    for (const row of [...items, ...archive])
+      if (state.archived[row.conversation]) row.archived = true;
     return { items, offline, archive };
+  }
+  function setArchived({ rows, archive }) {
+    const current = queue();
+    const directory = new Map([...current.items, ...current.archive].map(r => [r.conversation, r]));
+    const changed = "The conversation changed. Check the latest message first.";
+    if (typeof archive !== "boolean" || !Array.isArray(rows) || !rows.length ||
+        rows.length > directory.size || new Set(rows.map(r => r?.conversation)).size !== rows.length)
+      return changed;
+    // Validate the entire group before writing. A stale tap must never
+    // hide a newer incoming ticket on another linked channel.
+    for (const row of rows) {
+      const now = directory.get(row?.conversation);
+      if (!now || row.id !== now.id || row.created !== now.created ||
+          row.archived !== !!now.archived) return changed;
+    }
+    const previous = state.archived;
+    state.archived = {...previous};
+    for (const {conversation} of rows) {
+      if (archive) state.archived[conversation] = true;
+      else delete state.archived[conversation];
+    }
+    try { save(); } catch (e) { state.archived = previous; throw e; }
+    return null;
   }
   function dismiss(id) {
     const ticket = state.tickets.find((t) => t.id === id && !t.used);
@@ -557,5 +898,5 @@ export function clientDMs({
     save();
     return { ok: true };
   }
-  return { tick, plan, manualReply, health, queue, dismiss };
+  return { tick, reveal, plan, manualReply, health, queue, setArchived, dismiss };
 }

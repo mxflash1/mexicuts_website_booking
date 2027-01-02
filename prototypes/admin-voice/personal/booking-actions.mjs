@@ -1,3 +1,4 @@
+import { verified, unverified } from "./readback.mjs";
 import { minutes } from "../model.mjs";
 import { FieldValue } from "@google-cloud/firestore";
 import { GoogleAuth } from "google-auth-library";
@@ -113,6 +114,15 @@ async function paymentSheet(b, method, settle) {
       timeout: 10000,
       retry: false,
     });
+    const saved = (await read())[index - 1];
+    check(
+      saved &&
+        saved[0] === rows[index - 1][0] &&
+        saved[2] === b.name &&
+        Number(String(saved[3]).replace(/[$,]/g, "")) === Number(b.price) &&
+        saved[4] === data[0].values[0][1] &&
+        (!settle || saved[1] === data[1].values[0][0]),
+    );
   };
 }
 async function guest(db, p) {
@@ -169,6 +179,14 @@ async function guest(db, p) {
           });
         tx.update(user.ref, { bookingCount: owned.size + fresh.length });
       });
+      if (
+        !(
+          await Promise.all(
+            guests.map((d) => verified(d.ref, { userId: user.id })),
+          )
+        ).every(Boolean)
+      )
+        return unverified;
       return "Linked " + guests.length + " guest bookings.";
     },
   };
@@ -197,11 +215,13 @@ export const bookingKinds = [
   "editClient",
   "rejectClient",
   "editBookingContact",
+  "bookingService",
   "bookingPrice",
   "rejectBooking",
   "cancelBooking",
   "noShow",
   "undoNoShow",
+  "resetPayment",
   "paymentMethod",
   "recordPayment",
   "linkGuests",
@@ -239,6 +259,7 @@ export async function bookingAction(db, p, sheet = paymentSheet) {
           check(same(await tx.get(user.ref), user));
           tx.update(user.ref, patch);
         });
+        if (!(await verified(user.ref, patch))) return unverified;
         return "Saved account change in Admin.";
       },
     };
@@ -282,6 +303,30 @@ export async function bookingAction(db, p, sheet = paymentSheet) {
     fields = contactChange(p);
     label = "Edit booking contact";
     detail = describe(fields) + " · Does not change account ownership.";
+  } else if (p.kind === "resetPayment") {
+    check(
+      status === "approved" &&
+        b.paymentStatus !== "paid" &&
+        ["cash", "card"].includes(b.paymentMethod),
+      "Choose an unpaid appointment with a method.",
+    );
+    fields = { paymentMethod: "pending" };
+    label = "Reset payment method";
+    detail =
+      b.paymentMethod + " → pending in Admin. The payment sheet is unchanged.";
+  } else if (p.kind === "bookingService") {
+    check(
+      b.paymentStatus !== "paid" &&
+        ["Fade", "Trim", "Fade + Trim"].includes(p.service),
+      "Choose Fade, Trim or Fade + Trim for an unpaid booking.",
+    );
+    fields = { service: p.service };
+    label = "Change booking service";
+    detail =
+      (b.service || "Unspecified") +
+      " → " +
+      p.service +
+      ". Price and duration stay unchanged.";
   } else if (p.kind === "bookingPrice") {
     check(
       b.paymentStatus !== "paid" &&
@@ -401,6 +446,7 @@ export async function bookingAction(db, p, sheet = paymentSheet) {
         } catch {
           return "Saved in Admin. Sheet sync unverified. Reconcile in Payments before retrying.";
         }
+      if (!(await verified(doc.ref, cancel ? null : fields))) return unverified;
       return label + " · saved in Admin.";
     },
   };

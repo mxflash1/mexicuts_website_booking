@@ -19,13 +19,28 @@ const entries=()=>all(ig&&section==="Requests"?'[role="button"]':ig?'[aria-label
  const lines=el.innerText.split('\n').map(clean).filter(Boolean);
  if (lines.length<3 || el.closest('[role=list]'))return [];
  const unread=!!el.querySelector('[data-e2e=dm-new-conversation-unread], [aria-label="Unread"]');
- const offset=!ig && unread && /^\d+$/.test(lines[0]) ? 1:0;
+ // An online contact gets an extra presence line before the display name.
+ const presence=ig && lines.length>=5 && /^Active(?: now)?$/i.test(lines[0]);
+ const offset=presence || (!ig && unread && /^\d+$/.test(lines[0])) ? 1:0;
  const name=lines[offset],text=lines[offset+1];
  const key=ig?name+"|"+(el.querySelector("img")?.src.split("?")[0].split("/").pop()||""):el.getAttribute('data-conv-id');
  if(!key||!name||!text||name.length>120||text.length>800)return [];
  const time=lines.slice(offset+2).find(x=>/^\d{1,2}:\d\d$|^\d+\s*[smh]$|^now$|^just now$/i.test(x))||'';
  return [{name,text,key,unread,time,el}];
 });
+// An explicit chat open can mark a verified Instagram DM as read. Never
+// accept a request, focus an editor or type during this operation.
+if (op==="inspectSocial" && ig && req.reveal===true && section!=="Requests") {
+ const matches=entries().filter(r=>r.key===req.key);
+ if(matches.length!==1 || matches[0].name!==req.name || !/^(?:[1-9]\d*\+? new messages?|new message)$/i.test(matches[0].text))return "changed";
+ matches[0].el.click();
+ for(let n=0;n<12;n++){
+   await wait(250);
+   const row=entries().find(r=>r.key===req.key && r.name===req.name);
+   if(row && row.text!==matches[0].text) return "updated";
+ }
+ return "pending";
+}
 const inspectHandoff=!ig && section==='Primary' && req.afterAcceptance===true && op==='inspectSocial';
 if(op==='inspectSocial'&&!inspectHandoff)return JSON.stringify({path:location.pathname.replace(/\d+/g,"#"),tabs:all('[role=tab][aria-selected=true]').map(el=>clean(el.textContent).slice(0,8)),types:[...new Set(all('[data-e2e]').map(el=>el.dataset.e2e).filter(x=>/dm-new|request/.test(x)))],count:entries().length,unread:entries().filter(x=>x.unread).length,timed:entries().filter(x=>x.time).length});
 if(op==='scanSocial')return JSON.stringify(entries().map(({el,...item})=>item));
@@ -62,22 +77,28 @@ if(ig && section==='Requests'){
   acceptedRequest=true;
  }
 }
-// TikTok removes the request on acceptance. Never type in this view.
-if(acceptOnly){
- const accept=all('button,[role=button]').filter(b=>b.getClientRects().length&&clean(b.innerText)==='Accept');
- if(accept.length!==1||!valid()||!tikProfile()||!original()||expired())return fail;
- accept[0].click();
- return 'tiktok:accepted';
-}
 const verifiedBox=()=>{
  const boxes=all('[data-e2e=dm-new-chatbox]');
  if(boxes.length!==1)return null;
  const box=boxes[0],last=all('[data-e2e=dm-new-chat-item]',box).at(-1);
- if(!last||clean(box.querySelector('[data-e2e=chat-uniqueid]')?.innerText)!=='@'+req.name||
-    !all('a[href]',last).some(a=>a.origin===origin&&a.pathname==='/@'+req.name)||
+ // The sidebar may show a nickname. Bind it to the selected conversation
+ // and require the last author's profile to match the chat's actual handle.
+ const handle=clean(box.querySelector('[data-e2e=chat-uniqueid]')?.innerText);
+ const nickname=clean(box.querySelector('[data-e2e=dm-new-chat-nickname]')?.innerText);
+ const alias=match().length===1 && match()[0].el.getAttribute('aria-selected')==='true' && nickname===req.name;
+ if(!last||!/^@[a-z0-9._]{1,30}$/i.test(handle)||(handle!=='@'+req.name&&!alias)||
+    !all('a[href]',last).some(a=>a.origin===origin&&a.pathname==='/'+handle)||
     clean(last.querySelector('[data-e2e=dm-new-message-text]')?.innerText)!==req.text)return null;
  return box;
 };
+// TikTok removes the request on acceptance. Never type in this view.
+if(acceptOnly){
+ const accept=all('button,[role=button]').filter(b=>b.getClientRects().length&&clean(b.innerText)==='Accept');
+ const box=verifiedBox();
+ if(accept.length!==1||!valid()||!box||!box.contains(accept[0])||expired())return fail;
+ accept[0].click();
+ return 'tiktok:accepted';
+}
 if(handoff)for(let i=0;i<12&&!verifiedBox()&&!expired();i++)await wait(200);
 const path=location.pathname;
 const current=()=>location.origin===origin && location.pathname===path && (!acceptedProfile || (igProfile().length===1 && igProfile()[0].pathname===acceptedProfile && original())) && (valid() ||
@@ -87,21 +108,31 @@ const current=()=>location.origin===origin && location.pathname===path && (!acce
 const editors=all('[contenteditable="true"][role="textbox"], .public-DraftEditor-content[contenteditable="true"], main textarea').filter(el=>el.getClientRects().length);
 if(!current()||expired()||editors.length!==1||(handoff&&!verifiedBox().contains(editors[0])))return fail;
 const editor=editors[0],content=()=>String(editor.value??editor.innerText).trim();
-if(content())return 'There is already a draft. Nothing sent.';
-if(inspectHandoff)return 'ready';
-editor.focus();
-try {
- const transfer=new DataTransfer();
- transfer.setData('text/plain',req.body);
- editor.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));
-} catch {}
-await wait(180);
-if(!content()&&editor.isConnected&&current()&&document.activeElement===editor)document.execCommand('insertText',false,req.body);
-await wait(500);
+// Reuse only an exact draft in a verified accepted TikTok conversation.
+const reuse=handoff && content()!=='' && content()===(inspectHandoff?req.expected:req.body);
+if(content()&&!reuse)return 'There is already a draft. Nothing sent.';
+if(inspectHandoff&&!reuse)return 'ready';
+if(!reuse){
+ editor.focus();
+ try {
+  const transfer=new DataTransfer();
+  transfer.setData('text/plain',req.body);
+  editor.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));
+ } catch {}
+ await wait(180);
+ if(!content()&&editor.isConnected&&current()&&document.activeElement===editor)document.execCommand('insertText',false,req.body);
+ await wait(500);
+}
 const scope=handoff?verifiedBox():document;
 if(!scope||!scope.contains(editor))return fail;
 const send=all(ig?'button,[role=button]':'button,[role=button],[data-e2e="dm-new-send-button"],[data-e2e="dm-new-send-btn"],[data-e2e="message-send"]',scope).filter(b=>b.getClientRects().length&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&([b.getAttribute('aria-label'),clean(b.innerText)].includes('Send')||(!ig&&['dm-new-send-button','dm-new-send-btn','message-send'].includes(b.dataset.e2e))));
-if(send.length!==1 || !editor.isConnected || content()!==req.body || !current() || Date.now()/1000>=req.expires)return 'Draft could not be verified. Nothing sent. Check the home server.';
-send[0].click();
+if(send.length!==1 || !editor.isConnected || content()!==(inspectHandoff?req.expected:req.body) || !current() || Date.now()/1000>=req.expires)return 'Draft could not be verified. Nothing sent. Check the home server.';
+const control=send[0];
+// WebKit's SVG send icon has no HTMLElement.click(). Dispatch exactly once.
+const svgSend=!ig && control instanceof SVGElement && control.dataset.e2e==='dm-new-send-btn';
+if(!svgSend && typeof control.click!=='function')return 'Send control unavailable. Nothing sent.';
+if(inspectHandoff)return 'ready:matching-draft';
+if(svgSend)control.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window}));
+else control.click();
 await wait(1150);
 return current()===false && match().length===1 && match()[0].text.replace(/^You:\s*/i,'')===clean(req.body) && !content() ? 'Reply appeared in the conversation. Delivery is unverified.' : 'Send attempted. Check the thread before retrying.';

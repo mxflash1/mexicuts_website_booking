@@ -3,6 +3,7 @@ import { receipts } from "./personal/receipts.mjs";
 import { gatewayRuntime, reviewBuild } from "./personal/gateway-runtime.mjs";
 import { calendarRange, calendarRequest, calendarBoard, naturalSpeech } from "./personal/calendar.js";
 import {dailyStore,briefRequest,briefText} from "./personal/daily.mjs";
+import { haircutCalls, callMessage } from "./personal/haircut-calls.mjs";
 import { nativeAlerts } from "./personal/notify.mjs";
 import { readProjects } from "./personal/projects.mjs";
 import { personalSpeech } from "./personal/speech.mjs";
@@ -16,7 +17,7 @@ import { recentHistory as cleanHistory } from "./personal/work-intent.js";
 import { privateTurn } from "./personal/turn.mjs";
 import { deliveries, reviewVideo } from "./personal/deliveries.mjs";
 import { isUrgent as urgentAppointment } from "./personal/service.mjs";
-import { suiteSnapshot } from "./personal/suite.mjs";
+import { clientDirectory } from "./personal/client-links.mjs";
 import { clientDMs } from "./personal/client-dms.mjs";
 import { clientMessages } from "./personal/client-message.mjs";
 import { inboxPlan } from "./personal/inbox.mjs";
@@ -30,6 +31,8 @@ import { projectAnswer } from "./personal/projects.mjs";
 import { weeklyReels } from "./personal/weekly-reels.mjs";
 import { customBoard } from "./personal/custom-board.mjs";
 import { appleBrief,readDay } from "./personal/apple.mjs";
+import { verified, unverified } from "./personal/readback.mjs";
+import { actionLog } from "./personal/action-log.mjs";
 import { createControls } from "./personal/controls.mjs";
 import {
   topics,
@@ -114,9 +117,18 @@ const ownerLogin =
         .catch(() => "")
     : "";
 const native = installed ? nativeAlerts() : null;
+const directory = clientDirectory();
 const messageClient = clientMessages({snapshot:()=>snapshot(true)});
 
-const clientInbox = installed ? clientDMs({native,messages:true,urgentClient:async item=>urgentAppointment(item,await snapshot(),new Date()),file:path.join(os.homedir(),".local/share/mexicuts-voice/personal/social-inbox.json")}) : null;
+const cutCalls = installed ? haircutCalls({native, snapshot:async()=>{
+  await database();
+  const today=brisbaneDate();
+  const rows=await adminConnection.db.collection("bookings")
+    .where("timeSlot",">=",today+" ").where("timeSlot","<=",today+"\uf8ff")
+    .select("timeSlot","status","attendanceStatus","durationMinutes").get();
+  return {today,bookings:rows.docs.map(d=>d.data())};
+}}) : null;
+const clientInbox = installed ? clientDMs({native,messages:true,callDuringCut:cutCalls.urgent,urgentClient:async item=>urgentAppointment(item,await snapshot(),new Date()),file:path.join(os.homedir(),".local/share/mexicuts-voice/personal/social-inbox.json")}) : null;
 if(clientInbox){
  const poll=()=>clientInbox.tick().catch(()=>console.warn("Social inbox check unavailable"));
  setInterval(poll,30000).unref();
@@ -124,6 +136,7 @@ if(clientInbox){
 }
 const assistant = await personal({
   manualOnly: installed,
+  smsEnabled: false,
   native,
   snapshot,
   phone,
@@ -254,7 +267,7 @@ async function initializeDatabase() {
       "Set GOOGLE_APPLICATION_CREDENTIALS to the Firebase credential file for this Mac.",
     );
   adminConnection = await connectAdmin(keyFile);
-  controls = createControls({...adminConnection, isWeekly: async id =>
+  controls = createControls({...adminConnection, log:installed?actionLog(path.join(path.dirname(numberFile),'assistant-actions.jsonl')):undefined, isWeekly: async id =>
     installed && (await runAgent({reels:{action:"managed",id}})).managed});
   actionService = createActionService({
     ...adminConnection,
@@ -552,7 +565,12 @@ const server = http.createServer(async (req, res) => {
             await database();
             const account = await adminConnection.ownerAccount("0" + phone.slice(3) + "@mexicuts.local");
             if (!owner(account)) return json(res,403,{error:"Owner required."});
-            const plan=await businessTurn({message:input.message,history:cleanHistory(input.history),plan:runtime.business,
+            if(input.inCall!==true && /^test (?:assistant )?call[.!?]*$/i.test(input.message.trim())){
+              const message=native.callsReady()?await cutCalls.test():"Open Assistant on your iPhone and allow microphone and speech access first.";
+              return privateResult(res,{kind:"answer",bookingIds:[],message});
+            }
+            const plan=await businessTurn({inCall:input.inCall===true,message:input.message,history:cleanHistory(input.history),plan:runtime.business,
+              clientInbox,directory,messageClient,selection:input.selection,
               controls,actionService,snapshot,db:adminConnection.db,uid:"jarvis:"+account.uid});
             return privateResult(res,{kind:"answer",bookingIds:[],...plan});
           } catch(error) {
@@ -639,14 +657,26 @@ const server = http.createServer(async (req, res) => {
       }
       try {
         const input = await body(req);
+        if ((input.continueChat === true || op === "suite-texts") && (!personalAccess || !installed)) return json(res,403,{error:"Private access required."});
         if (op.startsWith("suite-")) {
           if (!personalAccess || !installed) return json(res,403,{error:"Private access required."});
-          if (op === "suite-inbox") return json(res,200,await suiteSnapshot({clientInbox,assistant,snapshot}));
+          if (op === "suite-call-read") return json(res,200,callMessage(clientInbox.queue(),input));
+          if (op === "suite-inbox" || op === "suite-archive") {
+            const problem=op === "suite-archive" ? clientInbox.setArchived(input) : null;
+            const queue=clientInbox.queue();
+            const contacts=await directory.read(adminConnection.db,queue).catch(()=>null);
+            return json(res,200,{...queue,contacts,problem});
+          }
+          if (op === "suite-link-client") {
+            try { return json(res,200,{contacts:await directory.save(adminConnection.db,clientInbox,input)}); }
+            catch(e) {return json(res,200,{problem:e.publicMessage || "Couldn’t save the links. Refresh and try again."});}
+          }
+          if(op==="suite-reveal") return json(res,200,await clientInbox.reveal(input.id));
           if(op==="suite-preview") {
             const text=input.text;
             if(typeof text!=="string" || !text.trim() || text.length>1000) return json(res,400,{error:"Invalid message."});
             const user="inbox:"+uid;
-            if(input.id===undefined && (!["iMessage","SMS"].includes(input.channel)||typeof input.target!=="string"||!input.target.trim()||input.target.length>100)) return json(res,400,{error:"Choose a client and channel."});
+            if(input.id===undefined && (input.channel!=="iMessage"||typeof input.target!=="string"||!input.target.trim()||input.target.length>100)) return json(res,400,{error:"Choose an iMessage recipient."});
             const preview=input.id!==undefined ? clientInbox.manualReply(input.id,text) :
               await messageClient({privateInbox:true},user,{target:input.target.trim(),channel:input.channel,body:text});
             return json(res,200,controls.preview(preview,user));
@@ -762,15 +792,13 @@ const server = http.createServer(async (req, res) => {
           await runtime?.record("owner_control","applied");
           return json(res,200,result);
         }
-        return json(
-          res,
-          200,
-          await actionService.apply(
-            b.actionId,
-            personalAccess ? "jarvis:" + uid : uid,
-            req.headers.authorization?.replace(/^Bearer /, ""),
-          ),
-        );
+        const result=await actionService.apply(b.actionId,personalAccess?"jarvis:"+uid:uid,
+          req.headers.authorization?.replace(/^Bearer /, ""));
+        if(personalAccess&&!result.replayed&&["accept","create"].includes(result.kind)){
+          const checks=await Promise.all(result.bookings.map(x=>verified(adminConnection.db.doc("bookings/"+x.id),{timeSlot:x.timeSlot,status:"approved"})));
+          if(!checks.every(Boolean))return json(res,200,{message:unverified});
+        }
+        return json(res,200,result);
       } catch (e) {
         return json(res, 409, { error: e.message });
       }

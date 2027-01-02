@@ -144,7 +144,7 @@ test("existing requests are available without old alerts. Typed wording is never
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const sent = [],
     alerts = [];
-  let text = "Hi there";
+  let text = "Hi, can I book a haircut?";
   const inbox = clientDMs({
     file: join(folder, "state"),
     native: { post: async (...args) => alerts.push(args) },
@@ -171,7 +171,7 @@ test("existing requests are available without old alerts. Typed wording is never
   assert.equal(sent[1].afterAcceptance, true);
   assert.equal(sent[1].key, "x");
   assert.equal(sent[1].body, body);
-  text = "Are you around?";
+  text = "Any haircut spots today?";
   await inbox.tick();
   await inbox.tick();
   assert.equal(alerts.length, 1);

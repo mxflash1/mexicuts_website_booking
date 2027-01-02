@@ -5,6 +5,8 @@ export const studioKinds = [
   "dailyEdit",
   "haircutPlan",
   "removeHaircutPlan",
+  "storyHighlight",
+  "editDate",
   "storyPublish",
   "reelResults",
   "similarIdea",
@@ -17,6 +19,7 @@ export const studioKinds = [
   "trashEdit",
   "restoreEdit",
   "clips",
+  "clipNote",
   "labelClip",
   "submitEdit",
   "stories",
@@ -303,6 +306,7 @@ export async function studioAction(
     const body = { revision: story.revision };
     check(
       [
+        "highlight",
         "category",
         "audio",
         "change",
@@ -313,6 +317,11 @@ export async function studioAction(
         "publish",
       ].includes(action),
     );
+    if (action === "highlight")
+      check(
+        story.status === "published",
+        "Only published Stories can be marked added.",
+      );
     if (action === "publish") {
       check(
         story.status === "approved" && story.hash,
@@ -425,12 +434,35 @@ export async function studioAction(
     body = {},
     detail = text,
     label;
-  if (["labelClip", "submitEdit", "editBrief", "editStyle"].includes(kind))
+  if (
+    ["clipNote", "labelClip", "submitEdit", "editBrief", "editStyle"].includes(
+      kind,
+    )
+  )
     check(
       j.status === "collecting",
       "This edit is locked. Request a revision instead.",
     );
   switch (kind) {
+    case "clipNote": {
+      const index = Number(p.offset) - 1;
+      check(
+        Number.isInteger(index) &&
+          j.clips[index] &&
+          text.trim() &&
+          text.length <= 500,
+        "Choose a clip number and a note of up to 500 characters.",
+      );
+      path = "labels";
+      label = "Replace clip note";
+      detail = j.clips[index].originalName + " → " + text;
+      body.clips = j.clips.map(({ id, stage, note }, i) => ({
+        id,
+        stage,
+        note: i === index ? text : note,
+      }));
+      break;
+    }
     case "labelClip": {
       const index = Number(p.offset) - 1;
       check(
@@ -459,6 +491,19 @@ export async function studioAction(
       }));
       break;
     }
+    case "editDate":
+      check(
+        /^\d{4}-\d\d-\d\d$/.test(p.date) &&
+          Number.isFinite(Date.parse(p.date)) &&
+          new Date(p.date).toISOString().startsWith(p.date) &&
+          !["processing", "publish_requested", "published"].includes(j.status),
+        "Choose an editable job and a valid haircut date.",
+      );
+      label = "Set completed haircut date";
+      path = "details";
+      detail = p.date;
+      body = { haircutCompletedOn: p.date };
+      break;
     case "editBrief":
       check(text.trim() && text.length <= 6000);
       label = "Replace brief";
@@ -512,6 +557,31 @@ export async function studioAction(
       await guard();
       return load();
     },
-    () => api("jobs/" + j.id + "/" + path, body),
+    async () => {
+      await api("jobs/" + j.id + "/" + path, body);
+      if (path === "labels" || path === "details") {
+        const after = await api("jobs/" + j.id);
+        check(
+          after?.id === j.id &&
+            (path === "labels"
+              ? body.clips.every((c) =>
+                  after.clips.some(
+                    (x) =>
+                      x.id === c.id &&
+                      (x.note || "") === (c.note || "") &&
+                      (x.stage || "") === (c.stage || ""),
+                  ),
+                )
+              : Object.entries(body).every(
+                  ([k, v]) =>
+                    v === undefined ||
+                    (k === "captionStyleId"
+                      ? after.captionStyle?.selection
+                      : after[k]) === v,
+                )),
+          "Save unverified. Check Studio before retrying.",
+        );
+      }
+    },
   );
 }

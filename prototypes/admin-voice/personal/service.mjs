@@ -228,6 +228,7 @@ export function validPush(s) {
 }
 export async function personal({
   manualOnly = false,
+  smsEnabled = true,
   snapshot,
   phone = null,
   provider = twilio,
@@ -273,6 +274,7 @@ export async function personal({
     }
   }
   async function inbox(limit) {
+    if (!smsEnabled) return [];
     const api = await provider();
     return (await api.inbox(phone, limit, state.inboxSince)).filter(
       (m) => Date.parse(m.date) > state.inboxSince && !state.handled[m.id],
@@ -344,7 +346,7 @@ export async function personal({
         persist();
         if (await native?.post("alert", "Your morning briefing is ready.")) { audit.apnsAccepted=true; persist(); }
         else if (devices().length) await notify("Your morning briefing is ready.");
-        else if (phone)
+        else if (phone && smsEnabled)
           await (
             await provider()
           ).sms(
@@ -356,6 +358,7 @@ export async function personal({
               link,
           );
       }
+      if (!smsEnabled) return;
       if (!manualOnly) await ownerReplies(now).catch(() =>
         console.warn("Jarvis SMS response check unavailable"),
       );
@@ -424,6 +427,10 @@ export async function personal({
     }
   }
   async function handle(op, b = {}, user = {}) {
+    if (!smsEnabled) {
+      if (op === "suite-texts") return [];
+      if (["reply","draft","dismiss"].includes(op)) throw Error("Business SMS is disabled.");
+    }
     const myPhone = phone || mobile(user.email);
     if (op === "pause" && typeof b.paused === "boolean") {
       state.paused = b.paused;

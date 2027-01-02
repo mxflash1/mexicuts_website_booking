@@ -6,86 +6,76 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <meta name="theme-color" content="#11151c" />
+    <meta name="theme-color" content="#050e17" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Jarvis" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <link rel="stylesheet" href="reels.css" />
     <title>Jarvis</title>
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="manifest" href="app.webmanifest" />
     <link rel="stylesheet" href="main.css" />
+    <link rel="stylesheet" href="layouts.css" />
+    <link rel="stylesheet" href="desktop.css" />
   </head>
-  <body>
+  <body class="minimal">
     <main>
       <header>
-        <img src="icon.png" alt="" width="42" height="42" /><strong
-          >Jarvis</strong
-        ><button id="out" hidden>Sign out</button>
+        <button id="openQueue" hidden>Work</button>
+        <button id="endVoice" hidden>End voice</button>
+        <button
+          id="messageJarvis"
+          aria-label="Message Jarvis"
+          title="Message Jarvis"
+          hidden
+        >
+          <svg
+            width="23"
+            height="23"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M20.8 11.5c0 4.7-3.8 8.3-8.8 8.3a10 10 0 0 1-4-.8l-5 1.6 1.6-4.8a8 8 0 0 1-1.4-4.3C3.2 6.8 7 3.3 12 3.3s8.8 3.5 8.8 8.2Z"
+            />
+            <path d="M8 10h8M8 13.5h5" />
+          </svg>
+        </button>
       </header>
-      <section id="login">
-        <h1>Welcome back,<br />Matias.</h1>
-        <p>Your private workspace. Sign in with your MexiCuts admin details.</p>
-        <form id="signin">
-          <label
-            >Mobile number<input
-              id="phone"
-              type="tel"
-              autocomplete="username"
-              required /></label
-          ><label
-            >Password<input
-              id="password"
-              type="password"
-              autocomplete="current-password"
-              required /></label
-          ><button class="primary" disabled>Sign in</button>
-        </form>
-        <p class="muted">
-          Keep Tailscale connected. On iPhone, use Safari’s Share menu and
-          choose Add to Home Screen.
-        </p>
+      <div id="launcher"></div>
+      <section id="reply" hidden aria-live="polite">
+        <div id="answer"></div>
+        <div id="review"></div>
       </section>
-      <p id="notice" role="status">Connecting…</p>
-      <div id="desk" hidden>
-        <div class="line">
-          <small id="date"></small><button id="refresh">Refresh</button>
-        </div>
-        <h1 id="hello"></h1>
-        <p id="brief"></p>
-        <p id="gap"></p>
-        <p id="lead"></p>
-        <nav>
-          <button id="talk" class="primary">Talk to Jarvis</button
-          ><button id="listen">Read briefing</button>
-        </nav>
-        <section>
-          <h2>Client texts <span id="count"></span></h2>
-          <div id="inbox"></div>
-        </section>
-        <section>
-          <h2>Projects</h2>
-          <form id="ask">
-            <input
-              aria-label="Ask about projects"
-              id="question"
-              maxlength="1500"
-              placeholder="What should I focus on?"
-              required
-            /><button>Ask</button>
-          </form>
-          <p id="answer" role="status"></p>
-          <div id="work"></div>
-        </section>
-        <section>
-          <h2>Contact preferences</h2>
-          <p id="prefs"></p>
-          <nav>
-            <button id="alerts">Enable push alerts</button
-            ><button id="pause"></button>
-          </nav>
-          <p id="pushNote" class="muted"></p>
-        </section>
+      <section id="queue" hidden aria-label="Outstanding work">
+        <div id="listing"></div>
+        <p id="taskError" role="status"></p>
+      </section>
+      <div id="connection">
+        <p id="notice" role="status">Connecting…</p>
+        <button id="retry" hidden>Retry</button>
+        <form id="compose" hidden>
+          <input
+            id="message"
+            aria-label="Message Jarvis"
+            placeholder="Message Jarvis"
+            maxlength="2000"
+            autocomplete="off"
+            enterkeyhint="send"
+            required
+          />
+          <button aria-label="Send message">↑</button>
+        </form>
       </div>
     </main>
-    <dialog id="voice"><button id="close">Close</button></dialog>
     <script type="module" src="main.js"></script>
   </body>
 </html>

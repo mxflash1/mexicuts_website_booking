@@ -57,7 +57,8 @@ export function clientMessages({
   provider = twilio,
   clock = Date.now,
 }) {
-  const drafts = new Map();
+  const drafts = new Map(),
+    attempted = new Map();
   async function resolve(target) {
     const { bookings } = await snapshot();
     const query = key(target);
@@ -136,8 +137,15 @@ export function clientMessages({
         const latest = await resolve(target);
         if (latest?.to !== to || latest?.name !== name)
           return "The booking contact changed. Nothing sent.";
-        if (channel === "iMessage")
+        if (channel === "iMessage") {
+          for (const [key, until] of attempted)
+            if (until <= clock()) attempted.delete(key);
+          const key = JSON.stringify([to, body]);
+          if (attempted.has(key))
+            return "Already attempted. Check delivery in Messages before retrying.";
+          attempted.set(key, clock() + 300000);
           return invoke({ platform: channel, op: "send", to, body });
+        }
         const sms = await provider();
         if ((await sms.inbox(null)).some((m) => m.from === to && m.blocked))
           return "Client opted out. Nothing sent.";

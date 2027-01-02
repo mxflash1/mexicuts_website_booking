@@ -1,3 +1,4 @@
+import { verified, unverified } from "./readback.mjs";
 import { createRequire } from "node:module";
 import { brisbaneDate, minutes } from "../model.mjs";
 const require = createRequire(import.meta.url);
@@ -223,6 +224,11 @@ export async function movePreview(db, p, message) {
           });
         }
       });
+      const checks=await Promise.all(preview.changes.flatMap(c=>[
+        verified(db.doc("bookings/"+c.id),{timeSlot:c.to}),
+        verified(slotRef(c.to),{bookingId:c.id})
+      ]));
+      if(!checks.every(Boolean))return unverified;
       return (
         "Moved " +
         preview.changes.length +
