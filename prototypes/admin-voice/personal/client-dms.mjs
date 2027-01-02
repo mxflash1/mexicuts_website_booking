@@ -17,7 +17,7 @@ export function priority(raw) {
   )
     return null;
   const hair =
-    /\b(?:hair ?cuts?|hair ?appointments?|hair ?styles?|barbers?|mexi ?cuts|skin fade|low taper|taper fade|beard trim|hair trim|fresh cut|get (?:a |my )?cut|book (?:in for )?a cut|cut my hair)\b/.test(
+    /\b(?:hair ?cuts?|hair ?appointments?|hair ?styles?|barbers?|mexi ?cuts|buzz[ -]?cuts?|crew cuts?|(?:skin|low|mid|high|burst|drop|taper) fades?|(?:low|mid|high) tapers?|beard trim|hair trim|fresh cut|get (?:a |my )?cut|book (?:in for )?a cut|cut my hair)\b/.test(
       text,
     );
   const fit =
@@ -43,7 +43,7 @@ export function priority(raw) {
   const action =
     fit ||
     booking ||
-    /\b(?:can|could|available|availability|need|free|want|possible|late|cancel|time for|outside)\b/.test(
+    /\b(?:are you open|are you taking|open for|can|could|available|availability|need|free|want|possible|late|cancel|time for|outside)\b/.test(
       text,
     );
   if (
@@ -158,7 +158,7 @@ export function clientDMs({
         platform === "iMessage" &&
         (!row.messageId ||
           !/^\+[1-9]\d{6,14}$/.test(row.key) ||
-          !(row.created <= now() && now() - row.created < 1800000))
+          !(row.created <= now() && now() - row.created < 86400000))
       )
         continue;
       if (section !== "Requests" && !old && !row.time && !row.unread) continue;
@@ -203,7 +203,7 @@ export function clientDMs({
         name: row.name,
         text: row.text,
         level,
-        created: now(),
+        created: platform === "iMessage" ? row.created : now(),
         notified: existing,
       });
     }
